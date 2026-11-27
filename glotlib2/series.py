@@ -160,7 +160,18 @@ class Series:
         if not self.visible:
             return
 
+        # Segment ends overlap at each joint, and the points are drawn over
+        # them, so a translucent series would blend those pixels two or three
+        # times and show darker patches.  Use the stencil buffer to draw each
+        # pixel at most once per series.  Opaque series look the same either
+        # way, so they skip it.
         GL.glEnable(GL.GL_BLEND)
+        translucent = self.color[3] < 1
+        if translucent:
+            GL.glEnable(GL.GL_STENCIL_TEST)
+            stencil_id = self.plot.ctx._next_stencil_id()
+            GL.glStencilFunc(GL.GL_NOTEQUAL, stencil_id, 0xFF)
+            GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_REPLACE)
 
         if self.width and len(self.vert_vbo) >= 2:
             GL.glBindVertexArray(self.line_vao)
@@ -176,4 +187,6 @@ class Series:
             GL.glPointSize(self.point_width * self.plot.ctx.r_w)
             GL.glDrawArrays(GL.GL_POINTS, 0, len(self.vert_vbo))
 
+        if translucent:
+            GL.glDisable(GL.GL_STENCIL_TEST)
         GL.glDisable(GL.GL_BLEND)

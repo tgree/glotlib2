@@ -150,6 +150,8 @@ class GLContext(GLObject):
         self.mouse_y = None
         self.mouse_button_state = {}
 
+        self._stencil_id = 0
+
         self._modifier_mask = 0
 
         self.plots = []
@@ -232,7 +234,22 @@ class GLContext(GLObject):
         self.frame_time = t - self.frame_time_0
         self.delegate.update_geometry()
 
-        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_STENCIL_BUFFER_BIT)
+        self._stencil_id = 0
+
+    def _next_stencil_id(self):
+        '''
+        Returns a stencil value that nothing has drawn with since the stencil
+        buffer was last cleared.  An artist that must not cover any pixel twice
+        draws only where the stencil isn't its ID and writes its ID as it goes.
+        The buffer is cleared once per frame and again whenever the 8-bit IDs
+        run out.
+        '''
+        if self._stencil_id == 255:
+            GL.glClear(GL.GL_STENCIL_BUFFER_BIT)
+            self._stencil_id = 0
+        self._stencil_id += 1
+        return self._stencil_id
 
     def _update_ratios(self):
         self.r_w = self.fb_w / self.ctx_w if self.ctx_w else 0
