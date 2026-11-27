@@ -457,16 +457,17 @@ class Plot(GLObject):
         v = self.rmatrixi @ self.mvpi @ (x, y, 0, 1)
         return v[0], v[1]
 
-    def _data_to_context(self, x, y):
+    def data_to_context(self, x, y):
         '''
-        Converts a data coordinate to a GLContext coordinate.
+        Converts a data coordinate to a GLContext coordinate.  Mouse positions
+        as returned in the mouse callbacks are in GLContext coordinates.
         '''
         x, y, _, _ = self.mvp @ self.rmatrix @ (x, y, 0, 1)
         y = (y + 1) * self.h / 2 + self.y
         x = (x + 1) * self.w / 2 + self.x
         return x, y
 
-    def _datas_to_contexts(self, X, Y):
+    def datas_to_contexts(self, X, Y):
         '''
         Converts arrays of data coordinates to arrays of GLContext coordinates.
         '''
