@@ -160,6 +160,8 @@ class Series:
         if not self.visible:
             return
 
+        GL.glEnable(GL.GL_BLEND)
+
         if self.width and len(self.vert_vbo) >= 2:
             GL.glBindVertexArray(self.line_vao)
             self.plot.ctx.programs.square_line.use(self.width, z, mvp32,
@@ -173,3 +175,5 @@ class Series:
             self.plot.ctx.programs.frag_points.use(z, mvp32, color=self.color)
             GL.glPointSize(self.point_width * self.plot.ctx.r_w)
             GL.glDrawArrays(GL.GL_POINTS, 0, len(self.vert_vbo))
+
+        GL.glDisable(GL.GL_BLEND)

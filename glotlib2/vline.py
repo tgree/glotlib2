@@ -84,6 +84,8 @@ class VLine:
         if not self.width or not self.visible:
             return
 
+        GL.glEnable(GL.GL_BLEND)
+
         # This is distasteful.  We need to get notifications for changes to
         # plot.mvpi and then do this via a vert_vbo.sub_y_data() call instead.
         b = self.plot.mvpi[1][3] - self.plot.mvpi[1][1]
@@ -97,3 +99,5 @@ class VLine:
                                                color=self.color,
                                                resolution=resolution)
         GL.glDrawArraysInstanced(GL.GL_TRIANGLES, 0, len(INSTANCE_GEOMETRY), 1)
+
+        GL.glDisable(GL.GL_BLEND)
