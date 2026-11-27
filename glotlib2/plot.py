@@ -27,7 +27,7 @@ class DragState:
     def __init__(self, plot, mbs):
         self.plot            = plot
         self.mbs             = mbs
-        self.click_fb_point  = plot._context_to_data(mbs.click_x, mbs.click_y)
+        self.click_fb_point  = plot.context_to_data(mbs.click_x, mbs.click_y)
 
     def handle_mouse_moved(self, x, y):
         self.plot._set_axes_from_point(self.click_fb_point, (x, y))
@@ -258,7 +258,7 @@ class Plot(GLObject):
     def _handle_resize(self):
         p_w    = self.w
         p_h    = self.h
-        xc, yc = self._context_to_data(self.x + p_w / 2, self.y + p_h / 2)
+        xc, yc = self.context_to_data(self.x + p_w / 2, self.y + p_h / 2)
 
         self._gen_bounds()
 
@@ -447,9 +447,10 @@ class Plot(GLObject):
         h = ry * 2 * self.mvpi[1][1] * self.rmatrixi[1][1]
         self._set_axes_from_dimensions_and_point(w, h, d_point, p_point)
 
-    def _context_to_data(self, x, y):
+    def context_to_data(self, x, y):
         '''
-        Converts a GLContext coordinate to a data coordinate.
+        Converts a GLContext coordinate to a data coordinate.  Mouse positions
+        as returned in the mouse callbacks are in GLContext coordinates.
         '''
         x = 2 * (x - self.x) / self.w - 1
         y = 2 * (y - self.y) / self.h - 1
@@ -516,7 +517,7 @@ class Plot(GLObject):
         else:
             rx = ry = 1 - dy / 100
 
-        fx, fy = self._context_to_data(x, y)
+        fx, fy = self.context_to_data(x, y)
         self._set_axes_from_point((fx, fy), (x, y), rx=rx, ry=ry)
 
     def _add_series(self, cls, points=None, X=None, Y=None, color=None,
