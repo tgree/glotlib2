@@ -8,6 +8,7 @@ from . import constants
 from . import ticker
 from . import colors
 from . import miter_lines
+from . import tick_scalers
 from .gl_object import GLObject
 from .label import Label
 from .hline import HLine
@@ -127,7 +128,10 @@ class Plot(GLObject):
     def __init__(self, gl_parent, bounds=(0, 0, 1, 1), limits=None,
                  _colors=None, max_h_ticks=MAX_H_TICKS, max_v_ticks=MAX_V_TICKS,
                  aspect=constants.ASPECT_NONE, sharex=None, sharey=None,
-                 label_font=None, border_width=1, **kwargs):
+                 label_font=None, border_width=1,
+                 h_scaler=tick_scalers.no_op_scaler,
+                 v_scaler=tick_scalers.no_op_scaler,
+                 **kwargs):
         super().__init__(gl_parent, **kwargs)
 
         self.bounds          = bounds
@@ -135,6 +139,10 @@ class Plot(GLObject):
                                 if _colors else colors.cycle(colors.tab10))
         self.max_h_ticks     = max_h_ticks
         self.max_v_ticks     = max_v_ticks
+        self.h_tick_factor   = None
+        self.v_tick_factor   = None
+        self.h_scaler        = h_scaler
+        self.v_scaler        = v_scaler
         self.aspect          = Plot.ASPECT_MAP[aspect]
         self.x_axis          = sharex if sharex else Axis()
         self.y_axis          = sharey if sharey else Axis()
@@ -335,6 +343,22 @@ class Plot(GLObject):
     def _gen_ticks(self):
         l, r = self.x_axis.min, self.x_axis.max
         b, t = self.y_axis.min, self.y_axis.max
+
+        prev_h_tick_factor = self.h_tick_factor
+        prev_v_tick_factor = self.v_tick_factor
+        self.h_tick_factor = self.h_scaler(l, r, self.h_tick_factor)
+        self.v_tick_factor = self.v_scaler(b, t, self.v_tick_factor)
+        if prev_h_tick_factor != self.h_tick_factor:
+            self.ctx.delegate.handle_h_tick_factor_changed(
+                    self, prev_h_tick_factor)
+        if prev_v_tick_factor != self.v_tick_factor:
+            self.ctx.delegate.handle_v_tick_factor_changed(
+                    self, prev_v_tick_factor)
+
+        l /= self.h_tick_factor
+        r /= self.h_tick_factor
+        b /= self.v_tick_factor
+        t /= self.v_tick_factor
 
         ticks, texts = ticker.gen_ticks_and_texts(l, r, Nmax=self.max_h_ticks)
         for i, h_t in enumerate(self.h_ticks):
