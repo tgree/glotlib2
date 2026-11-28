@@ -13,7 +13,7 @@ class App(glotlib2.GLContextDelegate):
 
     def handle_mouse_moved(self, plot, x, y):
         if plot == self.plot:
-            x, y = self.plot._context_to_data(x, y)
+            x, y = self.plot.context_to_data(x, y)
             self.hline.set_y_data(y)
             self.vline.set_x_data(x)
 

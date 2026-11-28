@@ -8,6 +8,7 @@ from . import constants
 from . import ticker
 from . import colors
 from . import miter_lines
+from . import tick_scalers
 from .gl_object import GLObject
 from .label import Label
 from .hline import HLine
@@ -27,7 +28,7 @@ class DragState:
     def __init__(self, plot, mbs):
         self.plot            = plot
         self.mbs             = mbs
-        self.click_fb_point  = plot._context_to_data(mbs.click_x, mbs.click_y)
+        self.click_fb_point  = plot.context_to_data(mbs.click_x, mbs.click_y)
 
     def handle_mouse_moved(self, x, y):
         self.plot._set_axes_from_point(self.click_fb_point, (x, y))
@@ -127,7 +128,10 @@ class Plot(GLObject):
     def __init__(self, gl_parent, bounds=(0, 0, 1, 1), limits=None,
                  _colors=None, max_h_ticks=MAX_H_TICKS, max_v_ticks=MAX_V_TICKS,
                  aspect=constants.ASPECT_NONE, sharex=None, sharey=None,
-                 label_font=None, border_width=1, **kwargs):
+                 label_font=None, border_width=1,
+                 h_scaler=tick_scalers.no_op_scaler,
+                 v_scaler=tick_scalers.no_op_scaler,
+                 **kwargs):
         super().__init__(gl_parent, **kwargs)
 
         self.bounds          = bounds
@@ -135,6 +139,10 @@ class Plot(GLObject):
                                 if _colors else colors.cycle(colors.tab10))
         self.max_h_ticks     = max_h_ticks
         self.max_v_ticks     = max_v_ticks
+        self.h_tick_factor   = None
+        self.v_tick_factor   = None
+        self.h_scaler        = h_scaler
+        self.v_scaler        = v_scaler
         self.aspect          = Plot.ASPECT_MAP[aspect]
         self.x_axis          = sharex if sharex else Axis()
         self.y_axis          = sharey if sharey else Axis()
@@ -258,7 +266,7 @@ class Plot(GLObject):
     def _handle_resize(self):
         p_w    = self.w
         p_h    = self.h
-        xc, yc = self._context_to_data(self.x + p_w / 2, self.y + p_h / 2)
+        xc, yc = self.context_to_data(self.x + p_w / 2, self.y + p_h / 2)
 
         self._gen_bounds()
 
@@ -333,8 +341,26 @@ class Plot(GLObject):
             ga.renormalize()
 
     def _gen_ticks(self):
+        self.ctx.delegate.handle_plot_view_moved(self)
+
         l, r = self.x_axis.min, self.x_axis.max
         b, t = self.y_axis.min, self.y_axis.max
+
+        prev_h_tick_factor = self.h_tick_factor
+        prev_v_tick_factor = self.v_tick_factor
+        self.h_tick_factor = self.h_scaler(l, r, self.h_tick_factor)
+        self.v_tick_factor = self.v_scaler(b, t, self.v_tick_factor)
+        if prev_h_tick_factor != self.h_tick_factor:
+            self.ctx.delegate.handle_h_tick_factor_changed(
+                    self, prev_h_tick_factor)
+        if prev_v_tick_factor != self.v_tick_factor:
+            self.ctx.delegate.handle_v_tick_factor_changed(
+                    self, prev_v_tick_factor)
+
+        l /= self.h_tick_factor
+        r /= self.h_tick_factor
+        b /= self.v_tick_factor
+        t /= self.v_tick_factor
 
         ticks, texts = ticker.gen_ticks_and_texts(l, r, Nmax=self.max_h_ticks)
         for i, h_t in enumerate(self.h_ticks):
@@ -447,25 +473,27 @@ class Plot(GLObject):
         h = ry * 2 * self.mvpi[1][1] * self.rmatrixi[1][1]
         self._set_axes_from_dimensions_and_point(w, h, d_point, p_point)
 
-    def _context_to_data(self, x, y):
+    def context_to_data(self, x, y):
         '''
-        Converts a GLContext coordinate to a data coordinate.
+        Converts a GLContext coordinate to a data coordinate.  Mouse positions
+        as returned in the mouse callbacks are in GLContext coordinates.
         '''
         x = 2 * (x - self.x) / self.w - 1
         y = 2 * (y - self.y) / self.h - 1
         v = self.rmatrixi @ self.mvpi @ (x, y, 0, 1)
         return v[0], v[1]
 
-    def _data_to_context(self, x, y):
+    def data_to_context(self, x, y):
         '''
-        Converts a data coordinate to a GLContext coordinate.
+        Converts a data coordinate to a GLContext coordinate.  Mouse positions
+        as returned in the mouse callbacks are in GLContext coordinates.
         '''
         x, y, _, _ = self.mvp @ self.rmatrix @ (x, y, 0, 1)
         y = (y + 1) * self.h / 2 + self.y
         x = (x + 1) * self.w / 2 + self.x
         return x, y
 
-    def _datas_to_contexts(self, X, Y):
+    def datas_to_contexts(self, X, Y):
         '''
         Converts arrays of data coordinates to arrays of GLContext coordinates.
         '''
@@ -516,7 +544,7 @@ class Plot(GLObject):
         else:
             rx = ry = 1 - dy / 100
 
-        fx, fy = self._context_to_data(x, y)
+        fx, fy = self.context_to_data(x, y)
         self._set_axes_from_point((fx, fy), (x, y), rx=rx, ry=ry)
 
     def _add_series(self, cls, points=None, X=None, Y=None, color=None,
