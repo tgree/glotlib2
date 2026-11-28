@@ -341,6 +341,8 @@ class Plot(GLObject):
             ga.renormalize()
 
     def _gen_ticks(self):
+        self.ctx.delegate.handle_plot_view_moved(self)
+
         l, r = self.x_axis.min, self.x_axis.max
         b, t = self.y_axis.min, self.y_axis.max
 

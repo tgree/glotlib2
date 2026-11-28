@@ -114,6 +114,9 @@ class GLContextDelegate:
     def handle_key_press(self, key):
         pass
 
+    def handle_plot_view_moved(self, plot):
+        pass
+
     def handle_h_tick_factor_changed(self, plot, old_h_tick_factor):
         pass
 
