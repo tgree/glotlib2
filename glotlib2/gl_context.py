@@ -102,29 +102,78 @@ class MouseButtonState:
 
 
 class GLContextDelegate:
+    '''
+    Receives notifications from a GLContext.  Subclass it and override the
+    methods you need; the defaults do nothing.  All of them are called on
+    the GUI thread.  Some are called while the context is being drawn, so
+    they should not raise.
+
+    Mouse positions are GLContext coordinates: window points (not
+    framebuffer pixels) with the origin at the bottom left.
+    Plot.context_to_data() converts them to a plot's data coordinates.
+    '''
     def handle_mouse_moved(self, plot, x, y):
-        pass
+        '''
+        The mouse moved to (x, y).  plot is the Plot under the mouse, or
+        None.  Plots have already handled the move, e.g. to pan while the
+        left button is held.
+        '''
 
     def handle_mouse_down(self, mbs):
-        pass
+        '''
+        A mouse button was pressed.  mbs is a MouseButtonState holding the
+        Plot under the mouse (or None), the button (MOUSE_BUTTON_LEFT, etc.),
+        the click position in click_x and click_y and the modifier mask in
+        mods.  The plot has already handled it: an unmodified left click
+        there starts a pan.
+        '''
 
     def handle_mouse_up(self, mbs, x, y):
-        pass
+        '''
+        A mouse button was released at (x, y).  mbs is the MouseButtonState
+        from the matching press, or None if the press wasn't seen (e.g. it
+        happened outside the window).
+        '''
 
     def handle_key_press(self, key):
-        pass
+        '''
+        A key was pressed.  Printable keys arrive as one-character strings
+        ('a', '1'), others as glotlib2.constants KEY_* values; modifier keys
+        are reported too.  The space bar is not: it snaps the plot under the
+        mouse to its data.  Key releases are not reported.
+        '''
 
     def handle_plot_view_moved(self, plot):
-        pass
+        '''
+        The plot is regenerating its ticks because its view may have
+        changed: after panning, zooming or setting its limits, when the
+        window is resized and when it is first drawn.  Called before the
+        tick factors are updated, possibly while the plot is being drawn.
+        '''
 
     def handle_h_tick_factor_changed(self, plot, old_h_tick_factor):
-        pass
+        '''
+        The plot's horizontal tick scaler chose a new factor; tick values
+        are now divided by plot.h_tick_factor.  old_h_tick_factor is the
+        previous factor, or None the first time, so this is also the place
+        to set the initial axis label.  Possibly called while the plot is
+        being drawn.  See glotlib2.tick_scalers.
+        '''
 
     def handle_v_tick_factor_changed(self, plot, old_v_tick_factor):
-        pass
+        '''
+        As handle_h_tick_factor_changed(), for the vertical axis and
+        plot.v_tick_factor.
+        '''
 
     def update_geometry(self):
-        pass
+        '''
+        Called at the start of every frame, after pending updates have been
+        applied and before anything is drawn.  Use it to animate: call
+        GLContext.set_fps() to redraw periodically and read
+        GLContext.frame_time (seconds since the first frame).  The return
+        value is not used.
+        '''
 
 
 class GLContext(GLObject):
