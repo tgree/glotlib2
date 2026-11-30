@@ -678,10 +678,16 @@ class Plot(GLObject):
         l = b = math.inf
         r = t = -math.inf
         for s in self.series:
-            if not s.visible or len(s.vertices) == 0:
+            if not s.visible:
                 continue
 
-            cleaned = np.where(np.isfinite(s.vertices), s.vertices, np.nan)
+            # Skip series with no point to draw: empty, or every point has a
+            # NaN, None or infinite coordinate.
+            finite = np.isfinite(s.vertices)
+            if not finite.all(axis=1).any():
+                continue
+
+            cleaned = np.where(finite, s.vertices, np.nan)
             sl, sb = np.nanmin(cleaned, axis=0)
             sr, st = np.nanmax(cleaned, axis=0)
             l = min(l, sl)
