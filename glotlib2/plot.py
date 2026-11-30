@@ -473,24 +473,40 @@ class Plot(GLObject):
         h = ry * 2 * self.mvpi[1][1] * self.rmatrixi[1][1]
         self._set_axes_from_dimensions_and_point(w, h, d_point, p_point)
 
+    def uv_to_data(self, u, v):
+        '''
+        Converts a uv coordinate to a data coordinate.  uv space runs from -1
+        to 1 in each direction across whatever the plot is displaying at the
+        moment of the call, so (0, 0) is the data point at the plot's center.
+        It follows every pan and zoom, so it matches the renormalized data
+        space only until the view moves after a renormalization.
+        '''
+        return (self.rmatrixi @ self.mvpi @ (u, v, 0, 1))[:2]
+
     def context_to_data(self, x, y):
         '''
         Converts a GLContext coordinate to a data coordinate.  Mouse positions
         as returned in the mouse callbacks are in GLContext coordinates.
         '''
-        x = 2 * (x - self.x) / self.w - 1
-        y = 2 * (y - self.y) / self.h - 1
-        v = self.rmatrixi @ self.mvpi @ (x, y, 0, 1)
-        return v[0], v[1]
+        u = 2 * (x - self.x) / self.w - 1
+        v = 2 * (y - self.y) / self.h - 1
+        return self.uv_to_data(u, v)
+
+    def data_to_uv(self, x, y):
+        '''
+        Converts a data coordinate to a uv coordinate; the inverse of
+        uv_to_data().
+        '''
+        return (self.mvp @ self.rmatrix @ (x, y, 0, 1))[:2]
 
     def data_to_context(self, x, y):
         '''
         Converts a data coordinate to a GLContext coordinate.  Mouse positions
         as returned in the mouse callbacks are in GLContext coordinates.
         '''
-        x, y, _, _ = self.mvp @ self.rmatrix @ (x, y, 0, 1)
-        y = (y + 1) * self.h / 2 + self.y
-        x = (x + 1) * self.w / 2 + self.x
+        u, v = self.data_to_uv(x, y)
+        y = (v + 1) * self.h / 2 + self.y
+        x = (u + 1) * self.w / 2 + self.x
         return x, y
 
     def datas_to_contexts(self, X, Y):
