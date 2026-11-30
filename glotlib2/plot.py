@@ -636,6 +636,17 @@ class Plot(GLObject):
         '''
         return self._add_series(StepSeries, points=points, **kwargs)
 
+    def remove_series(self, s):
+        '''
+        Removes a series that was added with add_lines(), add_points() or
+        add_steps(); raises ValueError if it isn't in this plot.  Its GL
+        objects are freed the next time the context is drawn.  The series
+        must not be used afterwards, though setting its data does no harm.
+        '''
+        self.series.remove(s)
+        self.graph_artists.remove(s)
+        self.ctx._defer(s._free_gl)
+
     def add_hline(self, y, color=None, **kwargs):
         '''
         Adds a horizontal line at the specified y coordinate.

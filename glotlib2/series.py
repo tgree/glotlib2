@@ -69,6 +69,17 @@ class Series:
 
         self.renormalize()
 
+    def _free_gl(self):
+        '''
+        Deletes the VAOs and VBOs.  Must be called with the context active,
+        after _init_gl().
+        '''
+        GL.glDeleteVertexArrays(2, [self.line_vao, self.point_vao])
+        self.line_vao  = None
+        self.point_vao = None
+        self.vert_vbo._free_gl()
+        self.geom_vbo._free_gl()
+
     def show(self):
         self.visible = True
         self.plot.ctx.mark_dirty()
