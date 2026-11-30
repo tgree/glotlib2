@@ -145,6 +145,12 @@ class Series:
         self.vertices = vertices
         self.vert_vbo.set_x_y_data(X, Y)
 
+    def npoints(self):
+        '''
+        Returns the number of data points in the series.
+        '''
+        return len(self.vertices)
+
     def sub_x_y_data(self, index, X, Y):
         if len(X) == 0:
             return
@@ -165,7 +171,7 @@ class Series:
         self.vert_vbo.sub_x_y_data(index, X, Y)
 
     def append_x_y_data(self, X, Y):
-        self.sub_x_y_data(len(self.vertices), X, Y)
+        self.sub_x_y_data(self.npoints(), X, Y)
 
     def draw(self, z, mvp32, resolution):
         if not self.visible:

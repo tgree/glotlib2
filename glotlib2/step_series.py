@@ -19,6 +19,14 @@ class StepSeries(series.Series):
         vs[1::2, 1] = vertices[1:len(vertices), 1]
         return vs
 
+    def npoints(self):
+        '''
+        Returns the number of data points in the series.  Each point after
+        the first adds two vertices: the step up or down to it, then the
+        point itself.
+        '''
+        return (len(self.vertices) + 1) // 2
+
     def set_x_data(self, X):
         vX       = np.empty(len(X) * 2 - 1, dtype=np.float64)
         vX[0::2] = X
