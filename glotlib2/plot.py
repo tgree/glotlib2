@@ -53,8 +53,11 @@ class SquareAspect:
     def apply(wh, ctx_wh):
         '''
         Grow the dimension of the smaller axis until a square aspect ratio is
-        achieved.
+        achieved.  A plot with no area has no aspect ratio, so wh is returned
+        unchanged.
         '''
+        if ctx_wh[0] <= 0 or ctx_wh[1] <= 0:
+            return wh
         ctx_aspect = ctx_wh[0] / ctx_wh[1]
         wh_aspect  = wh[0] / wh[1]
         if ctx_aspect < wh_aspect:
@@ -66,6 +69,8 @@ class SquareAspect:
         '''
         Adjust the vertical dimension to achieve a square aspect ratio.
         '''
+        if ctx_wh[0] <= 0 or ctx_wh[1] <= 0:
+            return wh
         ctx_aspect = ctx_wh[1] / ctx_wh[0]
         return (wh[0], wh[0] * ctx_aspect)
 
@@ -74,6 +79,8 @@ class SquareAspect:
         '''
         Adjust the horizontal dimension to achieve a square aspect ratio.
         '''
+        if ctx_wh[0] <= 0 or ctx_wh[1] <= 0:
+            return wh
         ctx_aspect = ctx_wh[0] / ctx_wh[1]
         return (wh[1] * ctx_aspect, wh[1])
 
@@ -166,6 +173,9 @@ class Plot(GLObject):
         self.fb_y = None
         self.fb_w = None
         self.fb_h = None
+
+        # The plot size that a square plot last scaled its view to.
+        self.scaled_wh = None
 
         # Renormalization matrix and inverse.  These map a rectangle of data
         # coordinates to the range of the unit cube spanning [-1, 1] in all 3
@@ -263,21 +273,38 @@ class Plot(GLObject):
         t    = yc + h / 2
         return l, r, b, t
 
+    def _has_area(self):
+        '''
+        Returns True if the plot covers at least one pixel.  A small enough
+        context can leave a plot with zero or even negative width or height;
+        such a plot isn't drawn and doesn't scale its view to its size.
+        '''
+        return self.w > 0 and self.h > 0
+
     def _handle_resize(self):
-        p_w    = self.w
-        p_h    = self.h
-        xc, yc = self.context_to_data(self.x + p_w / 2, self.y + p_h / 2)
+        # A square plot scales its view with its size.  If it has had no area
+        # since the view was last scaled, scale from the last size it had.
+        if self._has_area():
+            self.scaled_wh = (self.w, self.h)
 
         self._gen_bounds()
 
-        if self.aspect == SquareAspect:
-            n_w = self.w
-            n_h = self.h
+        if self.aspect != SquareAspect or not self._has_area():
+            self._gen_ticks()
+        elif self.scaled_wh is not None:
+            p_w, p_h = self.scaled_wh
+            n_w      = self.w
+            n_h      = self.h
+            xc, yc   = self.uv_to_data(0, 0)
             self._set_axes_from_point((xc, yc),
                                       (self.x + n_w / 2, self.y + n_h / 2),
                                       rx=(n_w / p_w), ry=(n_h / p_h))
         else:
-            self._gen_ticks()
+            # The plot has never had any area, so keep the view's center and
+            # grow it to the plot's aspect ratio.
+            l, r = self.x_axis.min, self.x_axis.max
+            b, t = self.y_axis.min, self.y_axis.max
+            self._set_axes_from_limits(*self._adjust_lrbt(l, r, b, t))
 
     # If resizing breaks or becomes "elastic-y" then uncomment this.  I'd like
     # to avoid the double work though.  On glfw, we seem to get the ctx update
@@ -312,10 +339,12 @@ class Plot(GLObject):
         y += 0.5
         w -= 1
         h -= 1
-        self.fb_x  = round(x * self.ctx.fb_w / self.ctx.ctx_w)
-        self.fb_y  = round(y * self.ctx.fb_h / self.ctx.ctx_h)
-        self.fb_w  = round(w * self.ctx.fb_w / self.ctx.ctx_w)
-        self.fb_h  = round(h * self.ctx.fb_h / self.ctx.ctx_h)
+        r_w = self.ctx.fb_w / self.ctx.ctx_w if self.ctx.ctx_w else 0
+        r_h = self.ctx.fb_h / self.ctx.ctx_h if self.ctx.ctx_h else 0
+        self.fb_x  = round(x * r_w)
+        self.fb_y  = round(y * r_h)
+        self.fb_w  = round(w * r_w)
+        self.fb_h  = round(h * r_h)
 
     def _renormalize(self, l, r, b, t):
         '''
@@ -365,7 +394,7 @@ class Plot(GLObject):
         ticks, texts = ticker.gen_ticks_and_texts(l, r, Nmax=self.max_h_ticks)
         for i, h_t in enumerate(self.h_ticks):
             if i < len(ticks):
-                x = (ticks[i] - l) * self.w / (r - l)
+                x = (ticks[i] - l) * self.w / (r - l) if r != l else 0
                 h_t.set_pos((self.x + x, self.y))
                 h_t.set_text(texts[i])
             else:
@@ -375,7 +404,7 @@ class Plot(GLObject):
         ticks, texts = ticker.gen_ticks_and_texts(b, t, Nmax=self.max_v_ticks)
         for i, v_t in enumerate(self.v_ticks):
             if i < len(ticks):
-                y = int((ticks[i] - b) * self.h / (t - b))
+                y = int((ticks[i] - b) * self.h / (t - b)) if t != b else 0
                 v_t.set_pos((self.x - 2, self.y + y + 2))
                 v_t.set_text(texts[i])
             else:
@@ -421,17 +450,20 @@ class Plot(GLObject):
         self.mvpi  = matrix.unortho(ml, mr, mb, mt, -1, 1, dtype=np.float64)
         self.mvp32 = np.array(self.mvp, dtype=np.float32)
 
-        K        = 2**(23 - 2)
-        ctx_w    = self.w
-        ctx_h    = self.h
-        mvp_w    = 2 * self.mvpi[0][0]
-        mvp_h    = 2 * self.mvpi[1][1]
-        max_x    = max(abs(ml), abs(mr))
-        max_y    = max(abs(mb), abs(mt))
-        renorm_x = (max_x > mvp_w * K / ctx_w)
-        renorm_y = (max_y > mvp_h * K / ctx_h)
-        if renorm_x or renorm_y:
-            self._renormalize(l, r, b, t)
+        # The precision check works in pixels, so it waits until the plot
+        # has some.
+        if self._has_area():
+            K        = 2**(23 - 2)
+            ctx_w    = self.w
+            ctx_h    = self.h
+            mvp_w    = 2 * self.mvpi[0][0]
+            mvp_h    = 2 * self.mvpi[1][1]
+            max_x    = max(abs(ml), abs(mr))
+            max_y    = max(abs(mb), abs(mt))
+            renorm_x = (max_x > mvp_w * K / ctx_w)
+            renorm_y = (max_y > mvp_h * K / ctx_h)
+            if renorm_x or renorm_y:
+                self._renormalize(l, r, b, t)
 
         self._gen_ticks()
         self.snapped = False
@@ -473,24 +505,40 @@ class Plot(GLObject):
         h = ry * 2 * self.mvpi[1][1] * self.rmatrixi[1][1]
         self._set_axes_from_dimensions_and_point(w, h, d_point, p_point)
 
+    def uv_to_data(self, u, v):
+        '''
+        Converts a uv coordinate to a data coordinate.  uv space runs from -1
+        to 1 in each direction across whatever the plot is displaying at the
+        moment of the call, so (0, 0) is the data point at the plot's center.
+        It follows every pan and zoom, so it matches the renormalized data
+        space only until the view moves after a renormalization.
+        '''
+        return (self.rmatrixi @ self.mvpi @ (u, v, 0, 1))[:2]
+
     def context_to_data(self, x, y):
         '''
         Converts a GLContext coordinate to a data coordinate.  Mouse positions
         as returned in the mouse callbacks are in GLContext coordinates.
         '''
-        x = 2 * (x - self.x) / self.w - 1
-        y = 2 * (y - self.y) / self.h - 1
-        v = self.rmatrixi @ self.mvpi @ (x, y, 0, 1)
-        return v[0], v[1]
+        u = 2 * (x - self.x) / self.w - 1
+        v = 2 * (y - self.y) / self.h - 1
+        return self.uv_to_data(u, v)
+
+    def data_to_uv(self, x, y):
+        '''
+        Converts a data coordinate to a uv coordinate; the inverse of
+        uv_to_data().
+        '''
+        return (self.mvp @ self.rmatrix @ (x, y, 0, 1))[:2]
 
     def data_to_context(self, x, y):
         '''
         Converts a data coordinate to a GLContext coordinate.  Mouse positions
         as returned in the mouse callbacks are in GLContext coordinates.
         '''
-        x, y, _, _ = self.mvp @ self.rmatrix @ (x, y, 0, 1)
-        y = (y + 1) * self.h / 2 + self.y
-        x = (x + 1) * self.w / 2 + self.x
+        u, v = self.data_to_uv(x, y)
+        y = (v + 1) * self.h / 2 + self.y
+        x = (u + 1) * self.w / 2 + self.x
         return x, y
 
     def datas_to_contexts(self, X, Y):
@@ -517,7 +565,7 @@ class Plot(GLObject):
         self.mouse_state = DragState(self, mbs)
 
     def handle_mouse_moved(self, x, y):
-        if self.mouse_state:
+        if self.mouse_state and self._has_area():
             self.mouse_state.handle_mouse_moved(x, y)
 
     def handle_mouse_up(self, mbs):
@@ -588,6 +636,17 @@ class Plot(GLObject):
         '''
         return self._add_series(StepSeries, points=points, **kwargs)
 
+    def remove_series(self, s):
+        '''
+        Removes a series that was added with add_lines(), add_points() or
+        add_steps(); raises ValueError if it isn't in this plot.  Its GL
+        objects are freed the next time the context is drawn.  The series
+        must not be used afterwards, though setting its data does no harm.
+        '''
+        self.series.remove(s)
+        self.graph_artists.remove(s)
+        self.ctx._defer(s._free_gl)
+
     def add_hline(self, y, color=None, **kwargs):
         '''
         Adds a horizontal line at the specified y coordinate.
@@ -619,10 +678,16 @@ class Plot(GLObject):
         l = b = math.inf
         r = t = -math.inf
         for s in self.series:
-            if not s.visible or len(s.vertices) == 0:
+            if not s.visible:
                 continue
 
-            cleaned = np.where(np.isfinite(s.vertices), s.vertices, np.nan)
+            # Skip series with no point to draw: empty, or every point has a
+            # NaN, None or infinite coordinate.
+            finite = np.isfinite(s.vertices)
+            if not finite.all(axis=1).any():
+                continue
+
+            cleaned = np.where(finite, s.vertices, np.nan)
             sl, sb = np.nanmin(cleaned, axis=0)
             sr, st = np.nanmax(cleaned, axis=0)
             l = min(l, sl)
@@ -690,6 +755,14 @@ class Plot(GLObject):
 
     def set_bounds(self, bounds, **kwargs):
         self.ctx._defer(self.ctx.set_plot_bounds, self, bounds, **kwargs)
+
+    def _tree_paint_gl(self):
+        # A plot with no area draws nothing, not even its tick labels, which
+        # would all pile up in one place.
+        if self._has_area():
+            super()._tree_paint_gl()
+        else:
+            self._tree_init_new_gl_children()
 
     def _paint_gl(self):
         GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)

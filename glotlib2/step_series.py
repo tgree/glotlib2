@@ -19,6 +19,14 @@ class StepSeries(series.Series):
         vs[1::2, 1] = vertices[1:len(vertices), 1]
         return vs
 
+    def npoints(self):
+        '''
+        Returns the number of data points in the series.  Each point after
+        the first adds two vertices: the step up or down to it, then the
+        point itself.
+        '''
+        return (len(self.vertices) + 1) // 2
+
     def set_x_data(self, X):
         vX       = np.empty(len(X) * 2 - 1, dtype=np.float64)
         vX[0::2] = X
@@ -47,30 +55,41 @@ class StepSeries(series.Series):
         super().set_x_y_data(vX, vY)
 
     def sub_x_y_data(self, index, X, Y):
-        raise NotImplementedError
-
-    def append_x_y_data(self, X, Y):
-        # Append data with a step change on the left side:
-        #
-        #   *               *---*
-        #   |         or    |
-        #   *---*           *
+        '''
+        Substitutes data points starting at the point index, extending the
+        series if they go past the end.  Unlike Series.sub_x_y_data(), index
+        counts data points, not vertices.
+        '''
         if len(X) == 0:
             return
 
-        if len(self.vertices) != 0:
-            super().append_x_y_data([self.vertices[-1][0]], [Y[0]])
-
-        # Vertices 0, 2, 4, 8 are at X[0], X[1], X[2], X[3], ...
+        # Vertices 0, 2, 4, 6 are at X[0], X[1], X[2], X[3], ...
         # Vertices 1, 3, 5, 7 are at X[0], X[1], X[2], ...
         vX       = np.empty(len(X) * 2 - 1, dtype=np.float64)
         vX[0::2] = X
         vX[1::2] = X[0:len(X) - 1]
 
-        # Vertices 0, 2, 4, 8 are at Y[0], Y[1], Y[2], Y[3], ...
+        # Vertices 0, 2, 4, 6 are at Y[0], Y[1], Y[2], Y[3], ...
         # Vertices 1, 3, 5, 7 are at Y[1], Y[2], Y[3], ...
         vY       = np.empty(len(Y) * 2 - 1, dtype=np.float64)
         vY[0::2] = Y
         vY[1::2] = Y[1:len(Y)]
 
-        super().append_x_y_data(vX, vY)
+        # The new points also change the steps on either side of them: the
+        # step from the previous point up or down to Y[0], and the step from
+        # the last new point to the next old one:
+        #
+        #   *               *---*
+        #   |         or    |
+        #   *---*           *
+        start = 2 * index
+        end   = index + len(X)
+        if index > 0:
+            vX    = np.concatenate(([self.vertices[start - 2][0]], vX))
+            vY    = np.concatenate(([Y[0]], vY))
+            start = start - 1
+        if end < self.npoints():
+            vX = np.append(vX, X[-1])
+            vY = np.append(vY, self.vertices[2 * end][1])
+
+        super().sub_x_y_data(start, vX, vY)

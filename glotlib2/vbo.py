@@ -91,11 +91,22 @@ class VBO:
         self._sub_vbo_range(0, len(self.init_vertices), self.init_vertices)
         self.init_vertices = None
 
+    def _free_gl(self):
+        '''
+        Deletes the GL buffer.  Later updates are ignored.
+        '''
+        GL.glDeleteBuffers(1, [self.vbo])
+        self.vbo      = None
+        self.capacity = 0
+
     def _sub_vbo_range(self, index, N, vertices):
         '''
         Writes vertices to the VBO starting at index, enlarging the VBO buffer
-        if necessary.
+        if necessary.  Does nothing once the buffer has been freed.
         '''
+        if self.vbo is None:
+            return
+
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
 
         # Enlarge the VBO and copy it all in if necessary.
