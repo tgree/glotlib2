@@ -474,6 +474,8 @@ class Plot(GLObject):
         # has some.
         if self._has_area() and self._loses_precision(self.mvp, self.mvpi):
             self._renormalize(l, r, b, t)
+        for s in self.series:
+            s._check_precision()
 
         self._gen_ticks()
         self.snapped = False
