@@ -3,7 +3,7 @@ import time
 
 import numpy as np
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtCore import QEvent
 
 import glotlib2.pyside6
 import glotlib2
@@ -59,6 +59,7 @@ class App(glotlib2.GLContextDelegate):
         self.anchor_t    = 0
         self.anchor_time = time.monotonic()
         self.s           = 0
+        self.animating   = False
 
         # The vertical bounds to show untared and tared, as (bottom, top),
         # saved when last leaving each state.  None means snap vertically to
@@ -70,9 +71,9 @@ class App(glotlib2.GLContextDelegate):
         # the plot's own once they change, e.g. by panning.
         self.view = (self.plot.y_axis.min, self.plot.y_axis.max)
 
-        self.timer = QTimer(self.w.qt_window)
-        self.timer.timeout.connect(  # pylint: disable=no-member
-            self.animate)
+        # Ticks call update_geometry(), which steps the animation while one
+        # is running and costs next to nothing otherwise.
+        self.w.ctx.set_fps(60)
 
         self.update_label()
 
@@ -141,7 +142,7 @@ class App(glotlib2.GLContextDelegate):
         Sets each series' transform for the animation's progress and the
         view now shown.
         '''
-        animating = self.timer.isActive()
+        animating = self.animating
         if animating:
             (bu, hu), (bt, ht) = self.end_views()
             b, t = self.plot.y_axis.min, self.plot.y_axis.max
@@ -171,7 +172,7 @@ class App(glotlib2.GLContextDelegate):
         t      = self.tare_t(time.monotonic())
         self.s = t / TARE_SECS
         if t == self.end_t():
-            self.timer.stop()
+            self.animating = False
         self.view = self.view_at(self.s)
         self.plot.set_y_lim(*self.view)
 
@@ -181,7 +182,7 @@ class App(glotlib2.GLContextDelegate):
 
         # Once fully untared, the last call clears the transforms.
         self.view = (self.plot.y_axis.min, self.plot.y_axis.max)
-        if (self.s > 0 or self.timer.isActive() or
+        if (self.s > 0 or self.animating or
                 self.data[0][0].transform is not None):
             self.place()
 
@@ -193,7 +194,7 @@ class App(glotlib2.GLContextDelegate):
 
     def snap_vertically(self):
         # The animation sets the vertical bounds itself until it ends.
-        if self.timer.isActive():
+        if self.animating:
             return
         view = self.snap_y(self.s == 1)
         if view:
@@ -205,7 +206,7 @@ class App(glotlib2.GLContextDelegate):
         # run yet even though its time is up.  Then work from the progress
         # it reached and the view it asked for, since the plot's axes only
         # catch up with set_y_lim() when it next draws.
-        if self.timer.isActive():
+        if self.animating:
             self.animate()
         now  = time.monotonic()
         t    = self.s * TARE_SECS
@@ -220,8 +221,13 @@ class App(glotlib2.GLContextDelegate):
         self.anchor_time = now
         self.direction   = -self.direction
         self.update_label()
-        self.timer.start(16)
+        self.animating = True
         self.animate()
+
+    def update_geometry(self):
+        if self.animating:
+            self.animate()
+        return False
 
 
 def main():
@@ -230,7 +236,7 @@ def main():
     app = App()
     app.w.show()
     rc = q_app.exec()
-    app.timer.stop()
+    app.w.ctx.set_fps(0)
     app.w.qt_window.deleteLater()
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     return rc
