@@ -16,13 +16,21 @@ class EventQueue:
         with self.lock:
             self.queue.append(deferred_call)
 
-    def process(self):
-        if not self.queue:
-            return
+    def process(self, max_rounds=8):
+        '''
+        Runs the deferred calls.  Calls deferred while they run also run, in
+        later rounds, so that whatever is drawn next sees all their effects:
+        a view change that renormalizes a series defers re-uploading its
+        data, and drawing before the upload would draw the old data with the
+        new matrices.  Calls still deferred after max_rounds rounds are left
+        for the next call, so a call that always defers another can't hang.
+        '''
+        for _ in range(max_rounds):
+            with self.lock:
+                if not self.queue:
+                    return
+                local_queue = self.queue
+                self.queue = deque()
 
-        with self.lock:
-            local_queue = self.queue
-            self.queue = deque()
-
-        for deferred_call in local_queue:
-            deferred_call()
+            for deferred_call in local_queue:
+                deferred_call()
