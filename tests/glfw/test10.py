@@ -27,10 +27,11 @@ class App(glotlib2.GLContextDelegate):
 def main():
     glotlib2.glfw.init_backend()
 
-    app = App()  # noqa: F841 # pylint: disable=unused-variable
+    app = App()
     app.start_animation()
 
     glotlib2.glfw.interact()
+    app.w.ctx.set_fps(0)
 
 
 if __name__ == '__main__':

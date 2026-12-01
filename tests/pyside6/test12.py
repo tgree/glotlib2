@@ -38,10 +38,11 @@ def main():
 
     q_app = QApplication(sys.argv)
 
-    app = App()  # noqa: F841 # pylint: disable=unused-variable
+    app = App()
     app.start_animation()
 
     q_app.exec()
+    app.w.ctx.set_fps(0)
 
 
 if __name__ == '__main__':

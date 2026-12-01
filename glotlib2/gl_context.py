@@ -168,12 +168,15 @@ class GLContextDelegate:
 
     def update_geometry(self):
         '''
-        Called at the start of every frame, after pending updates have been
-        applied and before anything is drawn.  Use it to animate: call
-        GLContext.set_fps() to redraw periodically and read
-        GLContext.frame_time (seconds since the first frame).  The return
-        value is not used.
+        Called on every tick of the rate set by GLContext.set_fps(), on the
+        GUI thread and outside drawing.  Use it to animate:
+        GLContext.frame_time holds the seconds since the first tick.  Return
+        True to have the context redrawn.  Changes made through glotlib2
+        (limits, data, transforms, label text and so on) redraw it anyway, so
+        that is only needed for changes it can't see.  When nothing changes,
+        nothing is redrawn, so ticks can keep running while nothing animates.
         '''
+        return False
 
 
 class GLContext(GLObject):
@@ -207,6 +210,7 @@ class GLContext(GLObject):
         self.frame_time_0 = None
         self.frame_time = 0
         self.fps_ticker = None
+        self._tick_pending = False
 
         self.delegate = delegate or GLContextDelegate()
 
@@ -218,15 +222,47 @@ class GLContext(GLObject):
 
     def set_fps(self, fps):
         '''
-        This sets the frame rate for periodic updates (animation).  If you want
-        your app to do animation based on time rather than simply being
-        reactive to input device events, set the fps to a non-zero value.
+        Sets how many times a second GLContextDelegate.update_geometry() is
+        called, to animate; 0 or None stops calling it.  Stop it before the
+        window is destroyed.
         '''
+        if not fps:
+            if self.fps_ticker is not None:
+                self.fps_ticker.stop()
+                self.fps_ticker = None
+            return
+
         interval = 1. / fps
         if self.fps_ticker is None:
-            self.fps_ticker = periodic.Ticker(interval, self.mark_dirty)
+            self.fps_ticker = periodic.Ticker(interval, self._ticker_fired)
         else:
             self.fps_ticker.interval = interval
+
+    def _ticker_fired(self):
+        '''
+        Called on the ticker's thread.  Asks for a tick on the GUI thread,
+        unless one is already waiting there, so that ticks can't pile up
+        while the GUI thread is busy.
+        '''
+        if not self._tick_pending:
+            self._tick_pending = True
+            self._post_tick()
+
+    def _post_tick(self):
+        '''
+        Arranges for _tick() to be called on the GUI thread.  Called from
+        another thread.
+        '''
+        raise NotImplementedError
+
+    def _tick(self):
+        self._tick_pending = False
+        t = time.monotonic()
+        if self.frame_time_0 is None:
+            self.frame_time_0 = t
+        self.frame_time = t - self.frame_time_0
+        if self.delegate.update_geometry():
+            self.mark_dirty()
 
     def _defer(self, func, *args, **kwargs):
         self._event_queue.enqueue(func, *args, **kwargs)
@@ -276,12 +312,6 @@ class GLContext(GLObject):
         assert self.is_active()
 
         self._event_queue.process()
-
-        t = time.monotonic()
-        if self.frame_time_0 is None:
-            self.frame_time_0 = t
-        self.frame_time = t - self.frame_time_0
-        self.delegate.update_geometry()
 
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_STENCIL_BUFFER_BIT)
         self._stencil_id = 0
