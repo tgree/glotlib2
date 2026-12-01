@@ -29,9 +29,27 @@ class DragState:
         self.plot            = plot
         self.mbs             = mbs
         self.click_fb_point  = plot.context_to_data(mbs.click_x, mbs.click_y)
+        self.moving          = False
 
     def handle_mouse_moved(self, x, y):
-        self.plot._set_axes_from_point(self.click_fb_point, (x, y))
+        self.moving = True
+        try:
+            self.plot._set_axes_from_point(self.click_fb_point, (x, y))
+        finally:
+            self.moving = False
+
+    def handle_view_moved(self):
+        '''
+        The view moved for some other reason than this drag (a snap, a zoom,
+        a new view set by the program), so the point grabbed is no longer
+        under the mouse.  Grab the one that is, so the drag carries on from
+        the new view.
+        '''
+        ctx = self.plot.ctx
+        if self.moving or ctx.mouse_x is None or not self.plot._has_area():
+            return
+        self.click_fb_point = self.plot.context_to_data(ctx.mouse_x,
+                                                        ctx.mouse_y)
 
 
 class NoAspect:
@@ -370,6 +388,8 @@ class Plot(GLObject):
             ga.renormalize()
 
     def _gen_ticks(self):
+        if self.mouse_state:
+            self.mouse_state.handle_view_moved()
         self.ctx.delegate.handle_plot_view_moved(self)
 
         l, r = self.x_axis.min, self.x_axis.max
