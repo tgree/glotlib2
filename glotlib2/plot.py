@@ -472,23 +472,31 @@ class Plot(GLObject):
 
         # The precision check works in pixels, so it waits until the plot
         # has some.
-        if self._has_area():
-            K        = 2**(23 - 2)
-            ctx_w    = self.w
-            ctx_h    = self.h
-            mvp_w    = 2 * self.mvpi[0][0]
-            mvp_h    = 2 * self.mvpi[1][1]
-            max_x    = max(abs(ml), abs(mr))
-            max_y    = max(abs(mb), abs(mt))
-            renorm_x = (max_x > mvp_w * K / ctx_w)
-            renorm_y = (max_y > mvp_h * K / ctx_h)
-            if renorm_x or renorm_y:
-                self._renormalize(l, r, b, t)
+        if self._has_area() and self._loses_precision(self.mvp, self.mvpi):
+            self._renormalize(l, r, b, t)
 
         self._gen_ticks()
         self.snapped = False
 
         self.ctx.mark_dirty()
+
+    def _loses_precision(self, m, mi):
+        '''
+        Returns True if float32 coordinates drawn with the matrix m, which
+        maps them to uv space, are no longer precise enough for the plot's
+        current view; mi is the inverse of m.  On each axis, a float32 step
+        at the largest coordinate that is in view must stay under a quarter
+        of a pixel.  m may rotate or shear, so a step along one coordinate
+        axis can move a point both horizontally and vertically.
+        '''
+        K       = 2**(23 - 2)
+        corners = mi @ ((-1, -1,  1,  1),
+                        (-1,  1, -1,  1),
+                        ( 0,  0,  0,  0),
+                        ( 1,  1,  1,  1))
+        q_max   = np.abs(corners[:2]).max(axis=1)
+        pixels  = np.hypot(m[0, :2] * self.w / 2, m[1, :2] * self.h / 2)
+        return bool((q_max * pixels > K).any())
 
     def _set_axes_from_limits(self, l, r, b, t):
         '''
