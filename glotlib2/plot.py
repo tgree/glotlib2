@@ -704,7 +704,12 @@ class Plot(GLObject):
         self.graph_artists.append(vs)
         return vs
 
-    def _snap_bounds(self):
+    def _data_bounds(self):
+        '''
+        Returns the (l, r, b, t) rectangle that holds every visible series as
+        drawn, with its transform applied, or None if there is nothing to
+        snap to.
+        '''
         l = b = math.inf
         r = t = -math.inf
         for s in self.series:
@@ -713,11 +718,12 @@ class Plot(GLObject):
 
             # Skip series with no point to draw: empty, or every point has a
             # NaN, None or infinite coordinate.
-            finite = np.isfinite(s.vertices)
+            vertices = s.transformed_vertices()
+            finite   = np.isfinite(vertices)
             if not finite.all(axis=1).any():
                 continue
 
-            cleaned = np.where(finite, s.vertices, np.nan)
+            cleaned = np.where(finite, vertices, np.nan)
             sl, sb = np.nanmin(cleaned, axis=0)
             sr, st = np.nanmax(cleaned, axis=0)
             l = min(l, sl)
@@ -731,8 +737,22 @@ class Plot(GLObject):
             b -= 0.5
             t += 0.5
         if l < r and b < t:
-            l, r, b, t = self._adjust_lrbt(l, r, b, t, 1.05, 1.05)
+            return (float(l), float(r), float(b), float(t))
+        return None
+
+    def _snap_bounds(self):
+        # Moving the view calls handle_plot_view_moved(), which may change
+        # series transforms (taring to the leftmost visible point, say), and
+        # then the bounds just snapped to are stale.  Snap again until they
+        # stop changing; a few passes is enough for transforms that settle.
+        prev = None
+        for _ in range(4):
+            lrbt = self._data_bounds()
+            if lrbt is None or lrbt == prev:
+                break
+            l, r, b, t = self._adjust_lrbt(*lrbt, 1.05, 1.05)
             self._set_axes_from_limits(l, r, b, t)
+            prev = lrbt
 
         self.snapped = True
 

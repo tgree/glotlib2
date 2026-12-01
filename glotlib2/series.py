@@ -226,6 +226,17 @@ class Series:
         if self.plot._loses_precision(m, mi):
             self.renormalize()
 
+    def transformed_vertices(self):
+        '''
+        Returns the series' vertices in plot coordinates, with the transform
+        applied, as float64.
+        '''
+        if self.transform is None:
+            return self.vertices
+
+        A = self.transform
+        return self.vertices @ A[:2, :2].T + A[:2, 3]
+
     def set_x_data(self, X):
         '''
         Replace the x coordinates of the original vertex data with the new X
