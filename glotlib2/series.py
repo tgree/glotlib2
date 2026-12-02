@@ -14,6 +14,23 @@ INSTANCE_GEOMETRY = np.array(
      ], dtype=np.float32)
 
 
+def _affine_4x4(T):
+    '''
+    Returns the 2D affine part of T, a 3x3 or 4x4 matrix, as a 4x4 float64
+    matrix that leaves z alone.
+    '''
+    T = np.asarray(T, dtype=np.float64)
+    if T.shape not in ((3, 3), (4, 4)):
+        raise ValueError('Transform must be a 3x3 or 4x4 matrix')
+
+    A         = np.identity(4)
+    A[:2, :2] = T[:2, :2]
+    A[:2, 3]  = T[:2, -1]
+    if not np.isfinite(A).all() or np.linalg.det(A[:2, :2]) == 0:
+        raise ValueError('Transform must be finite and invertible')
+    return A
+
+
 class Series:
     '''
     Hardware representation of a data series.  This encodes the vertices into
@@ -22,6 +39,14 @@ class Series:
 
     Setters are provided so that the underlying vertices can be updated
     dynamically by the client.
+
+    A series can also be given an affine transform with set_transform(),
+    which the GPU applies as the series is drawn.  The float32 copy of the
+    vertices was made with the transform the series had at the time, its
+    base.  Changing the transform then only changes the matrix the series is
+    drawn with, until it moves the series so far from its base that float32
+    loses precision; then the series renormalizes its data to the new
+    transform.
     '''
     MIN_LEN = None
 
@@ -33,6 +58,15 @@ class Series:
         self.width       = width
         self.point_width = point_width
         self.visible     = visible
+
+        # The transform from data coordinates to plot coordinates, its base
+        # (the transform the VBO data was made with) and the delta matrix,
+        # which takes the VBO data from the base to the transform in
+        # renormalized space, with its inverse.  None means the identity.
+        self.transform = None
+        self.base      = None
+        self.dmatrix   = None
+        self.dmatrixi  = None
 
         self.line_vao  = None
         self.vert_vbo  = vbo.VBO(plot.ctx, self.vertices)
@@ -91,7 +125,8 @@ class Series:
     def renormalize(self):
         '''
         Recompute the normalization of the data, using the plot's
-        renormalization matrix.  Called to notify us of a change to the matrix
+        renormalization matrix and the series' current transform, which
+        becomes its base.  Called to notify us of a change to the matrix
         without any change to the original vertex data.
 
         This performs the normalization math in float64 format and then
@@ -100,14 +135,107 @@ class Series:
         This does not directly update the GL state and is callable without an
         active OpenGL context.
         '''
+        self.base     = self.transform
+        self.dmatrix  = None
+        self.dmatrixi = None
         if len(self.vertices) == 0:
             return
 
-        X  = self.vertices[:, 0] * self.plot.rmatrix[0][0]
-        X += self.plot.rmatrix[0][3]
-        Y  = self.vertices[:, 1] * self.plot.rmatrix[1][1]
-        Y += self.plot.rmatrix[1][3]
+        X, Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
         self.vert_vbo.set_x_y_data(X, Y)
+
+    def _normalize(self, X, Y):
+        '''
+        Converts float64 data coordinates to the float64 renormalized
+        coordinates that the VBO holds as float32, using the base transform.
+        '''
+        m = self.plot.rmatrix
+        if self.base is not None:
+            m = m @ self.base
+
+        # Only add the cross terms of a rotation or shear when there are
+        # some, so that a NaN in Y doesn't turn X into NaN too, or vice versa.
+        V_X  = X * m[0][0]
+        V_X += m[0][3]
+        V_Y  = Y * m[1][1]
+        V_Y += m[1][3]
+        if m[0][1]:
+            V_X += Y * m[0][1]
+        if m[1][0]:
+            V_Y += X * m[1][0]
+        return V_X, V_Y
+
+    def _mixes_axes(self):
+        '''
+        Returns True if the base transform mixes x and y, so that changing
+        one data coordinate changes both VBO coordinates.
+        '''
+        return (self.base is not None and
+                (self.base[0][1] != 0 or self.base[1][0] != 0))
+
+    def set_transform(self, T):
+        '''
+        Sets the affine transform that maps the series' data coordinates to
+        the plot's coordinates, as a 3x3 or 4x4 matrix such as the ones made
+        by glotlib2.matrix (pass dtype=np.float64), or None for no transform.
+        Only its 2D part is used: z is left alone.  It must be invertible.
+
+        This is cheap: usually only the matrix the series is drawn with
+        changes, and the data is renormalized only when the transform has
+        moved far enough for float32 to lose precision.  For example, to tare
+        a series so its leftmost visible point is drawn at y = 0, set
+        matrix.translate(0, -y0, dtype=np.float64) from
+        GLContextDelegate.handle_plot_view_moved().  Call it from the GUI
+        thread; the plot uses it from the next frame on.
+        '''
+        A = None if T is None else _affine_4x4(T)
+        self.transform = A
+        if (A is None and self.base is None) or (
+                A is not None and self.base is not None and
+                np.array_equal(A, self.base)):
+            self.dmatrix  = None
+            self.dmatrixi = None
+        else:
+            R  = self.plot.rmatrix
+            Ri = self.plot.rmatrixi
+            if A is None:
+                A_m, A_i = np.identity(4), np.identity(4)
+            else:
+                A_m, A_i = A, np.linalg.inv(A)
+            if self.base is None:
+                B_m, B_i = np.identity(4), np.identity(4)
+            else:
+                B_m, B_i = self.base, np.linalg.inv(self.base)
+            self.dmatrix  = R @ A_m @ B_i @ Ri
+            self.dmatrixi = R @ B_m @ A_i @ Ri
+            self._check_precision()
+        self.plot.ctx.mark_dirty()
+
+    def _check_precision(self):
+        '''
+        Renormalizes the data to the current transform if drawing it from its
+        base would lose float32 precision in the plot's current view.
+        '''
+        if self.dmatrix is None or self.plot.mvp is None:
+            return
+        if not self.plot._has_area():
+            return
+
+        m  = self.plot.mvp @ self.dmatrix
+        mi = self.dmatrixi @ self.plot.mvpi
+        if self.plot._loses_precision(m, mi):
+            self.renormalize()
+
+    def transformed_vertices(self):
+        '''
+        Returns the series' vertices in plot coordinates, with the transform
+        applied, as float64.
+        '''
+        if self.transform is None:
+            return self.vertices
+
+        A = self.transform
+        return self.vertices @ A[:2, :2].T + A[:2, 3]
 
     def set_x_data(self, X):
         '''
@@ -115,11 +243,13 @@ class Series:
         array and update the VBO data stored on the GPU with the normalized
         vertex data.
         '''
-        X  = np.asarray(X, dtype=np.float64)
-        V  = X * self.plot.rmatrix[0][0]
-        V += self.plot.rmatrix[0][3]
+        X = np.asarray(X, dtype=np.float64)
         self.vertices[:, 0] = X
-        self.vert_vbo.set_x_data(V)
+        V_X, V_Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
+        if self._mixes_axes():
+            self.vert_vbo.set_x_y_data(V_X, V_Y)
+        else:
+            self.vert_vbo.set_x_data(V_X)
 
     def set_y_data(self, Y):
         '''
@@ -127,22 +257,19 @@ class Series:
         array and update the VBO data stored on the GPU with the normalized
         vertex data.
         '''
-        Y  = np.asarray(Y, dtype=np.float64)
-        V  = Y * self.plot.rmatrix[1][1]
-        V += self.plot.rmatrix[1][3]
+        Y = np.asarray(Y, dtype=np.float64)
         self.vertices[:, 1] = Y
-        self.vert_vbo.set_y_data(V)
+        V_X, V_Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
+        if self._mixes_axes():
+            self.vert_vbo.set_x_y_data(V_X, V_Y)
+        else:
+            self.vert_vbo.set_y_data(V_Y)
 
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
         Y = np.asarray(Y, dtype=np.float64)
-        vertices = np.column_stack((X, Y))
-
-        X  = X * self.plot.rmatrix[0][0]
-        X += self.plot.rmatrix[0][3]
-        Y  = Y * self.plot.rmatrix[1][1]
-        Y += self.plot.rmatrix[1][3]
-        self.vertices = vertices
+        self.vertices = np.column_stack((X, Y))
+        X, Y = self._normalize(X, Y)
         self.vert_vbo.set_x_y_data(X, Y)
 
     def npoints(self):
@@ -164,10 +291,7 @@ class Series:
             self.vertices[index + len(X):]
         ))
 
-        X  = X * self.plot.rmatrix[0][0]
-        X += self.plot.rmatrix[0][3]
-        Y  = Y * self.plot.rmatrix[1][1]
-        Y += self.plot.rmatrix[1][3]
+        X, Y = self._normalize(X, Y)
         self.vert_vbo.sub_x_y_data(index, X, Y)
 
     def append_x_y_data(self, X, Y):
@@ -176,6 +300,8 @@ class Series:
     def draw(self, z, mvp32, resolution):
         if not self.visible:
             return
+        if self.dmatrix is not None:
+            mvp32 = np.array(self.plot.mvp @ self.dmatrix, dtype=np.float32)
 
         # Segment ends overlap at each joint, and the points are drawn over
         # them, so a translucent series would blend those pixels two or three

@@ -4,7 +4,7 @@ import traceback
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtGui import QSurfaceFormat, QOpenGLContext, QCursor
 from PySide6.QtWidgets import QSizePolicy
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6 import QtWidgets
 
 from .. import constants
@@ -240,6 +240,16 @@ class GLWidget(QOpenGLWidget):
             self.ctx._tree_paint_gl()
         except Exception as e:
             self._dump_and_exit(e, -4)
+
+    @Slot()
+    def tick(self):
+        '''
+        Runs a tick of the context's frame rate; see GLContext.set_fps().
+        '''
+        try:
+            self.ctx._tick()
+        except Exception as e:
+            self._dump_and_exit(e, -5)
 
     def mousePressEvent(self, event):
         # Unbind any stale context for debug purposes.

@@ -29,9 +29,27 @@ class DragState:
         self.plot            = plot
         self.mbs             = mbs
         self.click_fb_point  = plot.context_to_data(mbs.click_x, mbs.click_y)
+        self.moving          = False
 
     def handle_mouse_moved(self, x, y):
-        self.plot._set_axes_from_point(self.click_fb_point, (x, y))
+        self.moving = True
+        try:
+            self.plot._set_axes_from_point(self.click_fb_point, (x, y))
+        finally:
+            self.moving = False
+
+    def handle_view_moved(self):
+        '''
+        The view moved for some other reason than this drag (a snap, a zoom,
+        a new view set by the program), so the point grabbed is no longer
+        under the mouse.  Grab the one that is, so the drag carries on from
+        the new view.
+        '''
+        ctx = self.plot.ctx
+        if self.moving or ctx.mouse_x is None or not self.plot._has_area():
+            return
+        self.click_fb_point = self.plot.context_to_data(ctx.mouse_x,
+                                                        ctx.mouse_y)
 
 
 class NoAspect:
@@ -370,6 +388,8 @@ class Plot(GLObject):
             ga.renormalize()
 
     def _gen_ticks(self):
+        if self.mouse_state:
+            self.mouse_state.handle_view_moved()
         self.ctx.delegate.handle_plot_view_moved(self)
 
         l, r = self.x_axis.min, self.x_axis.max
@@ -452,23 +472,33 @@ class Plot(GLObject):
 
         # The precision check works in pixels, so it waits until the plot
         # has some.
-        if self._has_area():
-            K        = 2**(23 - 2)
-            ctx_w    = self.w
-            ctx_h    = self.h
-            mvp_w    = 2 * self.mvpi[0][0]
-            mvp_h    = 2 * self.mvpi[1][1]
-            max_x    = max(abs(ml), abs(mr))
-            max_y    = max(abs(mb), abs(mt))
-            renorm_x = (max_x > mvp_w * K / ctx_w)
-            renorm_y = (max_y > mvp_h * K / ctx_h)
-            if renorm_x or renorm_y:
-                self._renormalize(l, r, b, t)
+        if self._has_area() and self._loses_precision(self.mvp, self.mvpi):
+            self._renormalize(l, r, b, t)
+        for s in self.series:
+            s._check_precision()
 
         self._gen_ticks()
         self.snapped = False
 
         self.ctx.mark_dirty()
+
+    def _loses_precision(self, m, mi):
+        '''
+        Returns True if float32 coordinates drawn with the matrix m, which
+        maps them to uv space, are no longer precise enough for the plot's
+        current view; mi is the inverse of m.  On each axis, a float32 step
+        at the largest coordinate that is in view must stay under a quarter
+        of a pixel.  m may rotate or shear, so a step along one coordinate
+        axis can move a point both horizontally and vertically.
+        '''
+        K       = 2**(23 - 2)
+        corners = mi @ ((-1, -1,  1,  1),
+                        (-1,  1, -1,  1),
+                        ( 0,  0,  0,  0),
+                        ( 1,  1,  1,  1))
+        q_max   = np.abs(corners[:2]).max(axis=1)
+        pixels  = np.hypot(m[0, :2] * self.w / 2, m[1, :2] * self.h / 2)
+        return bool((q_max * pixels > K).any())
 
     def _set_axes_from_limits(self, l, r, b, t):
         '''
@@ -674,7 +704,12 @@ class Plot(GLObject):
         self.graph_artists.append(vs)
         return vs
 
-    def _snap_bounds(self):
+    def _data_bounds(self):
+        '''
+        Returns the (l, r, b, t) rectangle that holds every visible series as
+        drawn, with its transform applied, or None if there is nothing to
+        snap to.
+        '''
         l = b = math.inf
         r = t = -math.inf
         for s in self.series:
@@ -683,11 +718,12 @@ class Plot(GLObject):
 
             # Skip series with no point to draw: empty, or every point has a
             # NaN, None or infinite coordinate.
-            finite = np.isfinite(s.vertices)
+            vertices = s.transformed_vertices()
+            finite   = np.isfinite(vertices)
             if not finite.all(axis=1).any():
                 continue
 
-            cleaned = np.where(finite, s.vertices, np.nan)
+            cleaned = np.where(finite, vertices, np.nan)
             sl, sb = np.nanmin(cleaned, axis=0)
             sr, st = np.nanmax(cleaned, axis=0)
             l = min(l, sl)
@@ -701,8 +737,22 @@ class Plot(GLObject):
             b -= 0.5
             t += 0.5
         if l < r and b < t:
-            l, r, b, t = self._adjust_lrbt(l, r, b, t, 1.05, 1.05)
+            return (float(l), float(r), float(b), float(t))
+        return None
+
+    def _snap_bounds(self):
+        # Moving the view calls handle_plot_view_moved(), which may change
+        # series transforms (taring to the leftmost visible point, say), and
+        # then the bounds just snapped to are stale.  Snap again until they
+        # stop changing; a few passes is enough for transforms that settle.
+        prev = None
+        for _ in range(4):
+            lrbt = self._data_bounds()
+            if lrbt is None or lrbt == prev:
+                break
+            l, r, b, t = self._adjust_lrbt(*lrbt, 1.05, 1.05)
             self._set_axes_from_limits(l, r, b, t)
+            prev = lrbt
 
         self.snapped = True
 

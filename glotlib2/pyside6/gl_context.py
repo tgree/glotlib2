@@ -18,3 +18,7 @@ class GLContext(gl_context.GLContext):
     def mark_dirty(self):
         QMetaObject.invokeMethod(self._gl_widget, 'update',
                                  Qt.ConnectionType.QueuedConnection)
+
+    def _post_tick(self):
+        QMetaObject.invokeMethod(self._gl_widget, 'tick',
+                                 Qt.ConnectionType.QueuedConnection)

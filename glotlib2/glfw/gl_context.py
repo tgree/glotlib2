@@ -25,3 +25,7 @@ class GLContext(gl_context.GLContext):
     def mark_dirty(self):
         self._dirty = True
         glfw.post_empty_event()
+
+    def _post_tick(self):
+        # The main loop runs pending ticks when it wakes.
+        glfw.post_empty_event()
