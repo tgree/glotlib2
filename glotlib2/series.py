@@ -68,6 +68,9 @@ class Series:
         self.dmatrix   = None
         self.dmatrixi  = None
 
+        # The vertex each line VAO starts drawing from; see _bind_line_vao().
+        self.line_vao_first = {}
+
         self.line_vao  = None
         self.vert_vbo  = vbo.VBO(plot.ctx, self.vertices)
         self.geom_vbo  = vbo.StaticVBO(plot.ctx, INSTANCE_GEOMETRY)
@@ -76,26 +79,13 @@ class Series:
         self.plot.ctx._defer(self._init_gl)
 
     def _init_gl(self):
-        self.line_vao = GL.glGenVertexArrays(1)
-        GL.glBindVertexArray(self.line_vao)
-
         self.vert_vbo._init_gl()
-        self.vert_vbo._attrib_pointer(0)
-        GL.glEnableVertexAttribArray(0)
-        GL.glVertexAttribDivisor(0, 1)
-
-        self.vert_vbo._attrib_pointer(1, 8)
-        GL.glEnableVertexAttribArray(1)
-        GL.glVertexAttribDivisor(1, 1)
-
         self.geom_vbo._init_gl()
-        self.geom_vbo._attrib_pointer(2)
-        GL.glEnableVertexAttribArray(2)
-        GL.glVertexAttribDivisor(2, 0)
+        self.line_vao = self._make_line_vao(self.vert_vbo)
 
         self.point_vao = GL.glGenVertexArrays(1)
-        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vert_vbo.vbo)
         GL.glBindVertexArray(self.point_vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vert_vbo.vbo)
         self.vert_vbo._attrib_pointer(0)
         GL.glEnableVertexAttribArray(0)
 
@@ -103,12 +93,40 @@ class Series:
 
         self.renormalize()
 
+    def _make_line_vao(self, line_vbo):
+        '''
+        Returns a new VAO that draws lines through the vertices in line_vbo,
+        as one instance of INSTANCE_GEOMETRY per segment.  The GL buffers of
+        line_vbo and geom_vbo must already exist.
+        '''
+        vao = GL.glGenVertexArrays(1)
+        GL.glBindVertexArray(vao)
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, line_vbo.vbo)
+        line_vbo._attrib_pointer(0)
+        GL.glEnableVertexAttribArray(0)
+        GL.glVertexAttribDivisor(0, 1)
+
+        line_vbo._attrib_pointer(1, 8)
+        GL.glEnableVertexAttribArray(1)
+        GL.glVertexAttribDivisor(1, 1)
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.geom_vbo.vbo)
+        self.geom_vbo._attrib_pointer(2)
+        GL.glEnableVertexAttribArray(2)
+        GL.glVertexAttribDivisor(2, 0)
+
+        GL.glBindVertexArray(0)
+        self.line_vao_first[vao] = 0
+        return vao
+
     def _free_gl(self):
         '''
         Deletes the VAOs and VBOs.  Must be called with the context active,
         after _init_gl().
         '''
         GL.glDeleteVertexArrays(2, [self.line_vao, self.point_vao])
+        self.line_vao_first.pop(self.line_vao)
         self.line_vao  = None
         self.point_vao = None
         self.vert_vbo._free_gl()
@@ -297,6 +315,37 @@ class Series:
     def append_x_y_data(self, X, Y):
         self.sub_x_y_data(self.npoints(), X, Y)
 
+    def _line_vertices(self):
+        '''
+        Returns (vao, line_vbo, first, n): draw lines through the n vertices
+        of line_vbo from index first, with vao, a VAO made for line_vbo by
+        _make_line_vao().
+        '''
+        return self.line_vao, self.vert_vbo, 0, len(self.vert_vbo)
+
+    def _point_vertices(self):
+        '''
+        Returns (first, n): draw points at the n vertices of vert_vbo from
+        index first.
+        '''
+        return 0, len(self.vert_vbo)
+
+    def _bind_line_vao(self, vao, line_vbo, first):
+        '''
+        Binds vao, a VAO made for line_vbo by _make_line_vao(), so that it
+        draws lines from vertex first on.  OpenGL 4.1 has no base instance
+        for instanced draws, so this moves the start of the per-instance
+        vertex attributes instead.
+        '''
+        GL.glBindVertexArray(vao)
+        if self.line_vao_first[vao] == first:
+            return
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, line_vbo.vbo)
+        line_vbo._attrib_pointer(0, 8 * first)
+        line_vbo._attrib_pointer(1, 8 * first + 8)
+        self.line_vao_first[vao] = first
+
     def draw(self, z, mvp32, resolution):
         if not self.visible:
             return
@@ -316,19 +365,24 @@ class Series:
             GL.glStencilFunc(GL.GL_NOTEQUAL, stencil_id, 0xFF)
             GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_REPLACE)
 
-        if self.width and len(self.vert_vbo) >= 2:
-            GL.glBindVertexArray(self.line_vao)
-            self.plot.ctx.programs.square_line.use(self.width, z, mvp32,
-                                                   color=self.color,
-                                                   resolution=resolution)
-            GL.glDrawArraysInstanced(GL.GL_TRIANGLES, 0, len(INSTANCE_GEOMETRY),
-                                     len(self.vert_vbo) - 1)
+        if self.width:
+            vao, line_vbo, first, n = self._line_vertices()
+            if n >= 2:
+                self._bind_line_vao(vao, line_vbo, first)
+                self.plot.ctx.programs.square_line.use(
+                    self.width, z, mvp32, color=self.color,
+                    resolution=resolution)
+                GL.glDrawArraysInstanced(GL.GL_TRIANGLES, 0,
+                                         len(INSTANCE_GEOMETRY), n - 1)
 
-        if self.point_width and len(self.vert_vbo) >= 1:
-            GL.glBindVertexArray(self.point_vao)
-            self.plot.ctx.programs.frag_points.use(z, mvp32, color=self.color)
-            GL.glPointSize(self.point_width * self.plot.ctx.r_w)
-            GL.glDrawArrays(GL.GL_POINTS, 0, len(self.vert_vbo))
+        if self.point_width:
+            first, n = self._point_vertices()
+            if n >= 1:
+                GL.glBindVertexArray(self.point_vao)
+                self.plot.ctx.programs.frag_points.use(z, mvp32,
+                                                       color=self.color)
+                GL.glPointSize(self.point_width * self.plot.ctx.r_w)
+                GL.glDrawArrays(GL.GL_POINTS, first, n)
 
         if translucent:
             GL.glDisable(GL.GL_STENCIL_TEST)
