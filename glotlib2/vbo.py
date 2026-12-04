@@ -82,6 +82,17 @@ class VBO:
         ))
         self.ctx._defer(self._sub_vbo_range, index, len(X), self.vertices)
 
+    def _set_x_y_data_now(self, X, Y):
+        '''
+        As set_x_y_data(), but uploads the data at once instead of deferring
+        it, so the context must be active.
+        '''
+        self.vertices = np.column_stack((
+            np.asarray(X, dtype=np.float32),
+            np.asarray(Y, dtype=np.float32)
+        ))
+        self._sub_vbo_range(0, len(self.vertices), self.vertices)
+
     def _init_gl(self):
         '''
         Allocate the GL buffer and set its initial data.  Leaves the buffer
