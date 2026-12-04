@@ -279,6 +279,7 @@ class Series:
         '''
         X = np.asarray(X, dtype=np.float64)
         self.vertices[:, 0] = X
+        self._vertices_changed(0, len(self.vertices))
         V_X, V_Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
         if self._mixes_axes():
             self.vert_vbo.set_x_y_data(V_X, V_Y)
@@ -293,6 +294,7 @@ class Series:
         '''
         Y = np.asarray(Y, dtype=np.float64)
         self.vertices[:, 1] = Y
+        self._vertices_changed(0, len(self.vertices))
         V_X, V_Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
         if self._mixes_axes():
             self.vert_vbo.set_x_y_data(V_X, V_Y)
@@ -303,8 +305,15 @@ class Series:
         X = np.asarray(X, dtype=np.float64)
         Y = np.asarray(Y, dtype=np.float64)
         self.vertices = np.column_stack((X, Y))
+        self._vertices_changed(0, len(self.vertices))
         X, Y = self._normalize(X, Y)
         self.vert_vbo.set_x_y_data(X, Y)
+
+    def _vertices_changed(self, start, stop):
+        '''
+        Called after the vertices from start to stop (exclusive) have changed,
+        or been added at the end.
+        '''
 
     def npoints(self):
         '''
@@ -324,6 +333,7 @@ class Series:
             sub_data,
             self.vertices[index + len(X):]
         ))
+        self._vertices_changed(index, index + len(X))
 
         X, Y = self._normalize(X, Y)
         self.vert_vbo.sub_x_y_data(index, X, Y)
