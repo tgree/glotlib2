@@ -16,6 +16,7 @@ from .vline import VLine
 from .vstrip import VStrip
 from .series import Series
 from .step_series import StepSeries
+from .sorted_x_series import SortedXSeries, SortedXStepSeries
 
 
 PAD_L       = 0.025
@@ -641,30 +642,38 @@ class Plot(GLObject):
         self.graph_artists.append(s)
         return s
 
-    def add_lines(self, points=None, **kwargs):
+    def add_lines(self, points=None, sorted_x=False, **kwargs):
         '''
         Adds a set of Lines joining all the specified points.  The points can
         be encoded in a list of (x, y) tuples using the points keyword argument,
         or they can be encoded as separate lists of X and Y coordinates using
         the X and Y keyword arguments.
-        '''
-        return self._add_series(Series, points=points, **kwargs)
 
-    def add_points(self, points=None, width=1, **kwargs):
+        Pass sorted_x=True if X never decreases and is never NaN, None or
+        infinite, as in a time series, to get a series that keeps it that way
+        and draws long data quickly; see SortedXMixin.
+        '''
+        cls = SortedXSeries if sorted_x else Series
+        return self._add_series(cls, points=points, **kwargs)
+
+    def add_points(self, points=None, width=1, sorted_x=False, **kwargs):
         '''
         Adds a set of Points at the specified points.  The points can be
         encoded in a list of (x, y) tuples using the points keyword argument,
         or they can be encoded as separate lists of X and Y coordinates using
-        the X and Y keyword arguments.
+        the X and Y keyword arguments.  See add_lines() for sorted_x.
         '''
-        return self._add_series(Series, points=points, width=None,
+        cls = SortedXSeries if sorted_x else Series
+        return self._add_series(cls, points=points, width=None,
                                 point_width=width, **kwargs)
 
-    def add_steps(self, points=None, **kwargs):
+    def add_steps(self, points=None, sorted_x=False, **kwargs):
         '''
-        Adds a set of steps between the specified points.
+        Adds a set of steps between the specified points.  See add_lines()
+        for sorted_x.
         '''
-        return self._add_series(StepSeries, points=points, **kwargs)
+        cls = SortedXStepSeries if sorted_x else StepSeries
+        return self._add_series(cls, points=points, **kwargs)
 
     def remove_series(self, s):
         '''
