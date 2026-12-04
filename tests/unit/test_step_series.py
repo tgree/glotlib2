@@ -77,7 +77,6 @@ class TestStepSeries(unittest.TestCase):
                                         self.Y[index + n:]))
                     self.check(s, X, Y)
 
-    @unittest.expectedFailure
     def test_nan_gap(self):
         # A NaN point marks a gap, as a recording does when a sensor
         # disconnects: no step may lead from it to the next point.
