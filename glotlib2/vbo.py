@@ -93,6 +93,16 @@ class VBO:
         ))
         self._sub_vbo_range(0, len(self.vertices), self.vertices)
 
+    def _sub_x_y_data_now(self, index, X, Y):
+        '''
+        Replaces the vertices from index on with X and Y, which must not go
+        past the end, and uploads them at once instead of deferring it, so
+        the context must be active.
+        '''
+        self.vertices[index:index + len(X), 0] = X
+        self.vertices[index:index + len(X), 1] = Y
+        self._sub_vbo_range(index, len(X), self.vertices)
+
     def _init_gl(self):
         '''
         Allocate the GL buffer and set its initial data.  Leaves the buffer

@@ -297,6 +297,7 @@ class SortedXMixin:
         self.lod_key        = None
         self.data_version   = 0
         self.norm_version   = 0
+        self.vbo_valid      = (0, 0)
         self.lines_to_draw  = None
         self.points_to_draw = None
         super().__init__(plot, vertices, **kwargs)
@@ -347,10 +348,36 @@ class SortedXMixin:
         X = np.asarray(X, dtype=np.float64)
         _check_x(X)
         super().set_x_y_data(X, Y)
+        self.vbo_valid = (0, len(self.vertices))
 
-    def renormalize(self):
+    def _renormalize_vbo(self):
+        # Long series are mostly drawn in part, or through the reduced data,
+        # so only the vertices drawn from the VBO are normalized again, as
+        # they are drawn.
         self.norm_version += 1
-        super().renormalize()
+        self.vbo_valid      = (0, 0)
+
+    def _normalize_vbo_range(self, start, stop):
+        '''
+        Makes sure that the VBO holds the vertices from start to stop
+        (exclusive) normalized for the current base, uploading those that
+        aren't.  The vertices it holds normalized are always one range, so
+        this may forget others.  The context must be active.
+        '''
+        lo, hi = self.vbo_valid
+        if lo <= start and stop <= hi:
+            return
+        if stop < lo or start > hi:
+            pieces = [(start, stop)]
+            self.vbo_valid = (start, stop)
+        else:
+            pieces = [p for p in ((start, lo), (hi, stop)) if p[0] < p[1]]
+            self.vbo_valid = (min(start, lo), max(stop, hi))
+
+        for p0, p1 in pieces:
+            V = self.vertices[p0:p1]
+            self.vert_vbo._sub_x_y_data_now(p0, *self._normalize(V[:, 0],
+                                                                 V[:, 1]))
 
     def index_range(self, x0, x1):
         '''
@@ -534,7 +561,10 @@ class SortedXMixin:
 
         if (not self.width or not self._keeps_axes_apart() or
                 b - a <= self.lod_threshold * ncols):
+            self._normalize_vbo_range(first, first + n)
             return
+        if self.point_width:
+            self._normalize_vbo_range(first, first + n)
 
         xlo, xhi = self._view_x_range()
         flip = self.transform is not None and self.transform[0][0] < 0

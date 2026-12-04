@@ -156,6 +156,13 @@ class Series:
         self.base     = self.transform
         self.dmatrix  = None
         self.dmatrixi = None
+        self._renormalize_vbo()
+
+    def _renormalize_vbo(self):
+        '''
+        Normalizes the vertices again for renormalize() and sends them to the
+        VBO.
+        '''
         if len(self.vertices) == 0:
             return
 
