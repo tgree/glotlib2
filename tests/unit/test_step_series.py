@@ -76,3 +76,44 @@ class TestStepSeries(unittest.TestCase):
                     Y = np.concatenate((self.Y[:index], nY,
                                         self.Y[index + n:]))
                     self.check(s, X, Y)
+
+    @unittest.expectedFailure
+    def test_nan_gap(self):
+        # A NaN point marks a gap, as a recording does when a sensor
+        # disconnects: no step may lead from it to the next point.
+        Yn = self.Y.copy()
+        Yn[2] = np.nan
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__, how='new'):
+                self.check(make_series(cls, self.X, Yn), self.X, Yn)
+
+            with self.subTest(cls=cls.__name__, how='set_y_data'):
+                s = make_series(cls, self.X, self.Y)
+                s.set_y_data(Yn)
+                self.check(s, self.X, Yn)
+
+            with self.subTest(cls=cls.__name__, how='set_x_y_data'):
+                s = make_series(cls, self.X, self.Y)
+                s.set_x_y_data(self.X, Yn)
+                self.check(s, self.X, Yn)
+
+            # (old Y, index, new Y): a NaN among the new points, a NaN just
+            # before them, and a NaN as the last new point before old ones.
+            for Y0, index, nY in ((self.Y, 2, [np.nan, 21.0]),
+                                  (Yn, 3, [20.0, 21.0]),
+                                  (self.Y, 1, [20.0, np.nan])):
+                with self.subTest(cls=cls.__name__, how='sub_x_y_data',
+                                  index=index, nY=nY):
+                    s  = make_series(cls, self.X, Y0)
+                    nX = self.X[index:index + len(nY)]
+                    s.sub_x_y_data(index, nX, nY)
+                    Y = Y0.copy()
+                    Y[index:index + len(nY)] = nY
+                    self.check(s, self.X, Y)
+
+            with self.subTest(cls=cls.__name__, how='append'):
+                s = make_series(cls, self.X[:3], self.Y[:3])
+                s.append_x_y_data([3.0], [np.nan])
+                s.append_x_y_data([4.0, 5.0], [15.0, 14.0])
+                Y = np.concatenate((self.Y[:3], [np.nan, 15.0, 14.0]))
+                self.check(s, self.X, Y)
