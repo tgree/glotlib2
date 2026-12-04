@@ -241,7 +241,8 @@ class SortedXMixin:
 
     Knowing that X is sorted lets the series draw only the part of its data
     that is in view.  A min/max pyramid over its Y values, like a mipmap,
-    finds the range of Y over any range of X quickly.
+    finds the range of Y over any range of X quickly, which also makes
+    snapping quick.
 
     index_range() and y_range() find the points in a range of X, and the
     range of their Y, in O(log N) time, for snapping and the like.
@@ -320,6 +321,42 @@ class SortedXMixin:
     def _keeps_axes_apart(self):
         A = self.transform
         return A is None or (A[0][1] == 0 and A[1][0] == 0)
+
+    def _bounds(self):
+        if not self._keeps_axes_apart():
+            return super()._bounds()
+
+        N = len(self.vertices)
+        Y = self.vertices[:, 1]
+        minv, _, maxv, _ = self.pyramid.query(Y, [0], [N])
+        if not minv[0] <= maxv[0]:
+            return None
+
+        # X is finite everywhere, but snapping only counts points with a
+        # finite Y.  Look for the first and last ones from each end.
+        X = self.vertices[:, 0]
+        l = X[self._first_finite(Y)]
+        r = X[N - 1 - self._first_finite(Y[::-1])]
+        b = minv[0]
+        t = maxv[0]
+        A = self.transform
+        if A is not None:
+            l, r = sorted((A[0][0] * l + A[0][3], A[0][0] * r + A[0][3]))
+            b, t = sorted((A[1][1] * b + A[1][3], A[1][1] * t + A[1][3]))
+        return l, r, b, t
+
+    @staticmethod
+    def _first_finite(Y):
+        '''
+        Returns the index of the first finite value in Y, which must have
+        one, looking at more of it each time.
+        '''
+        n = 1024
+        while True:
+            hits = np.flatnonzero(np.isfinite(Y[:n]))
+            if len(hits):
+                return hits[0]
+            n *= 4
 
     def _view_x_range(self, margin=0):
         '''
