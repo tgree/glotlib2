@@ -3,8 +3,18 @@ import math
 
 import numpy as np
 
+from . import vbo
 from .series import Series
 from .step_series import StepSeries
+
+
+# The min/max pyramid stores levels with blocks of 2**FIRST_LEVEL vertices
+# and up; queries compute the finer levels from the vertices themselves.
+FIRST_LEVEL = 3
+
+# Blocks per chunk when building the first stored level from the vertices,
+# to bound the temporary memory used.
+BUILD_CHUNK = 1 << 17
 
 
 def _check_x(X):
@@ -20,6 +30,209 @@ def _check_x(X):
         raise ValueError('X must be finite and non-decreasing')
 
 
+class _Level:
+    '''
+    One level of a MinMaxPyramid: for each full block of 2**k vertices, the
+    smallest and largest finite Y in it and their vertex indices.  A block
+    with no finite Y has a min of +inf and a max of -inf.  The arrays have
+    spare capacity at the end so that appends are cheap; only the first n
+    entries are valid.
+    '''
+    def __init__(self):
+        self.n    = 0
+        self.minv = np.empty(0)
+        self.maxv = np.empty(0)
+        self.mini = np.empty(0, dtype=np.int64)
+        self.maxi = np.empty(0, dtype=np.int64)
+
+    def resize(self, n):
+        if n > len(self.minv) or n < len(self.minv) // 4:
+            cap = vbo.ceil_pow2(n) if n else 0
+            keep = min(n, self.n)
+            for name in ('minv', 'maxv', 'mini', 'maxi'):
+                old = getattr(self, name)
+                new = np.empty(cap, dtype=old.dtype)
+                new[:keep] = old[:keep]
+                setattr(self, name, new)
+        self.n = n
+
+
+class MinMaxPyramid:
+    '''
+    Like a mipmap for a polyline's Y values: level k holds the min and max Y
+    of every block of 2**k vertices, and the indices of the vertices that
+    hold them, so that the min and max over any range of vertices can be
+    found in O(log N).  The stored levels start at FIRST_LEVEL, so they add
+    up to about half a vertex array's worth of memory.  NaN Y values are
+    left out of the mins and maxes.
+
+    Only full blocks are stored.  Indices are vertex indices, so a ring
+    buffer could later drop whole blocks of the coarsest level used from the
+    front, offsetting the indices, without rebuilding the rest.
+    '''
+    def __init__(self):
+        self.levels = []
+
+    def update(self, Y, start, stop):
+        '''
+        Updates the blocks that hold the vertices from start to stop
+        (exclusive), whose Y values are in Y, the series' whole Y array.
+        If the length of Y changed, stop must be len(Y).
+        '''
+        N = len(Y)
+        k = FIRST_LEVEL
+        i = 0
+        while N >> k:
+            if i == len(self.levels):
+                self.levels.append(_Level())
+            level = self.levels[i]
+            n     = N >> k
+            j0    = min(start >> k, level.n)
+            j1    = n if n != level.n else min(n, -(-stop >> k))
+            level.resize(n)
+            if j0 < j1:
+                if i == 0:
+                    self._build_first(level, Y, j0, j1)
+                else:
+                    self._build_next(level, self.levels[i - 1], j0, j1)
+            k += 1
+            i += 1
+        del self.levels[i:]
+
+    @staticmethod
+    def _build_first(level, Y, j0, j1):
+        B = 1 << FIRST_LEVEL
+        for c0 in range(j0, j1, BUILD_CHUNK):
+            c1   = min(c0 + BUILD_CHUNK, j1)
+            V    = Y[c0 * B:c1 * B].reshape(c1 - c0, B)
+            nan  = np.isnan(V)
+            base = np.arange(c0, c1) * B
+            rows = np.arange(c1 - c0)
+
+            W = np.where(nan, np.inf, V)
+            a = W.argmin(axis=1)
+            level.minv[c0:c1] = W[rows, a]
+            level.mini[c0:c1] = base + a
+
+            W = np.where(nan, -np.inf, V)
+            a = W.argmax(axis=1)
+            level.maxv[c0:c1] = W[rows, a]
+            level.maxi[c0:c1] = base + a
+
+    @staticmethod
+    def _build_next(level, prev, j0, j1):
+        s = slice(2 * j0, 2 * j1)
+        V = prev.minv[s].reshape(-1, 2)
+        I = prev.mini[s].reshape(-1, 2)
+        right = V[:, 1] < V[:, 0]
+        level.minv[j0:j1] = np.where(right, V[:, 1], V[:, 0])
+        level.mini[j0:j1] = np.where(right, I[:, 1], I[:, 0])
+
+        V = prev.maxv[s].reshape(-1, 2)
+        I = prev.maxi[s].reshape(-1, 2)
+        right = V[:, 1] > V[:, 0]
+        level.maxv[j0:j1] = np.where(right, V[:, 1], V[:, 0])
+        level.maxi[j0:j1] = np.where(right, I[:, 1], I[:, 0])
+
+    @staticmethod
+    def _partials(Y, lo, hi):
+        '''
+        Returns (minv, mini, maxv, maxi) over the vertices from lo to hi
+        (exclusive) that are not in a whole block of the first stored level:
+        those before the first block boundary at or after lo and those after
+        the last one at or before hi.  Each part has fewer than a block's
+        vertices, so they are gathered from Y in one go.
+        '''
+        B     = 1 << FIRST_LEVEL
+        head0 = lo
+        head1 = np.minimum(hi, -(-lo // B) * B)
+        tail0 = np.maximum(head1, (hi // B) * B)
+        tail1 = hi
+
+        # Row j holds the j-th vertex of each part; rows past a part's end
+        # are masked off.
+        j     = np.arange(B)[:, None]
+        I     = np.concatenate((head0, tail0)) + j
+        valid = I < np.concatenate((head1, tail1))
+        I     = np.minimum(I, len(Y) - 1)
+        V     = Y[I]
+        valid &= ~np.isnan(V)
+        Vmin  = np.where(valid, V, np.inf)
+        Vmax  = np.where(valid, V, -np.inf)
+
+        minv, mini = Vmin[0].copy(), I[0].copy()
+        maxv, maxi = Vmax[0].copy(), I[0].copy()
+        for r in range(1, B):
+            take = Vmin[r] < minv
+            np.copyto(minv, Vmin[r], where=take)
+            np.copyto(mini, I[r], where=take)
+            take = Vmax[r] > maxv
+            np.copyto(maxv, Vmax[r], where=take)
+            np.copyto(maxi, I[r], where=take)
+
+        n = len(lo)
+        take = minv[n:] < minv[:n]
+        minv = np.where(take, minv[n:], minv[:n])
+        mini = np.where(take, mini[n:], mini[:n])
+        take = maxv[n:] > maxv[:n]
+        maxv = np.where(take, maxv[n:], maxv[:n])
+        maxi = np.where(take, maxi[n:], maxi[:n])
+        return minv, mini, maxv, maxi
+
+    def _merge(self, k, J, m, minv, mini, maxv, maxi):
+        '''
+        Merges the min and max of the blocks J of stored level k into minv,
+        mini, maxv and maxi where m is True.  Elsewhere J may be out of
+        range.
+        '''
+        level = self.levels[k - FIRST_LEVEL]
+        J     = np.minimum(J, level.n - 1)
+        bminv = level.minv[J]
+        take  = m & (bminv < minv)
+        np.copyto(minv, bminv, where=take)
+        np.copyto(mini, level.mini[J], where=take)
+        bmaxv = level.maxv[J]
+        take  = m & (bmaxv > maxv)
+        np.copyto(maxv, bmaxv, where=take)
+        np.copyto(maxi, level.maxi[J], where=take)
+
+    def query(self, Y, starts, stops):
+        '''
+        Returns arrays (minv, mini, maxv, maxi): the min and max finite Y
+        between each pair of vertex indices in starts and stops (exclusive),
+        and the indices of the vertices that hold them.  Where a range has no
+        finite Y, minv is +inf, maxv is -inf and both indices are its start.
+        '''
+        lo = np.array(starts, dtype=np.int64)
+        hi = np.array(stops, dtype=np.int64)
+        minv, mini, maxv, maxi = self._partials(Y, lo, hi)
+
+        # The whole blocks of the first stored level left in each range.
+        # Walk up the levels as in a bottom-up segment tree query: at each
+        # level, an odd block at either end of a range is used whole, and
+        # the rest of the range is left to the next level.
+        B  = 1 << FIRST_LEVEL
+        lo = -(-lo // B)
+        hi = np.maximum(hi // B, lo)
+        k  = FIRST_LEVEL
+        while True:
+            active = lo < hi
+            if not active.any():
+                return minv, mini, maxv, maxi
+
+            left  = active & ((lo & 1) == 1)
+            right = active & ((hi & 1) == 1)
+            hi   -= right
+            if left.any():
+                self._merge(k, lo, left, minv, mini, maxv, maxi)
+            if right.any():
+                self._merge(k, hi, right, minv, mini, maxv, maxi)
+            lo += left
+            lo >>= 1
+            hi >>= 1
+            k   += 1
+
+
 class SortedXMixin:
     '''
     Mixin for a series whose X values never decrease and are never NaN, None
@@ -27,17 +240,21 @@ class SortedXMixin:
     the data unchanged if new data would break it.
 
     Knowing that X is sorted lets the series draw only the part of its data
-    that is in view.
+    that is in view.  A min/max pyramid over its Y values, like a mipmap,
+    finds the range of Y over any range of X quickly.
 
-    index_range() finds the points in a range of X in O(log N) time.
+    index_range() and y_range() find the points in a range of X, and the
+    range of their Y, in O(log N) time, for snapping and the like.
     '''
     STRIDE = 1
 
     def __init__(self, plot, vertices, **kwargs):
         _check_x(vertices[:, 0])
+        self.pyramid        = MinMaxPyramid()
         self.lines_to_draw  = None
         self.points_to_draw = None
         super().__init__(plot, vertices, **kwargs)
+        self.pyramid.update(self.vertices[:, 1], 0, len(self.vertices))
 
     def _point_x(self):
         '''
@@ -64,6 +281,9 @@ class SortedXMixin:
                 raise ValueError('X must not decrease to the point after')
         super().sub_x_y_data(index, X, Y)
 
+    def _vertices_changed(self, start, stop):
+        self.pyramid.update(self.vertices[:, 1], start, stop)
+
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
         _check_x(X)
@@ -77,6 +297,25 @@ class SortedXMixin:
         '''
         PX = self._point_x()
         return bisect.bisect_left(PX, x0), bisect.bisect_right(PX, x1)
+
+    def y_range(self, x0, x1):
+        '''
+        Returns (min, max) of the finite Y values of the data points with
+        x0 <= X <= x1, in data coordinates, before the series' transform, or
+        None if there are none.  Takes O(log N) time.
+        '''
+        i0, i1 = self.index_range(x0, x1)
+        if i0 >= i1:
+            return None
+
+        # Each step vertex repeats the X of the point before it and the Y
+        # of the point after, so these vertices hold exactly these points' Y.
+        v0 = i0 * self.STRIDE
+        v1 = (i1 - 1) * self.STRIDE + 1
+        minv, _, maxv, _ = self.pyramid.query(self.vertices[:, 1], [v0], [v1])
+        if minv[0] > maxv[0]:
+            return None
+        return float(minv[0]), float(maxv[0])
 
     def _keeps_axes_apart(self):
         A = self.transform
