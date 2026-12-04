@@ -716,16 +716,11 @@ class Plot(GLObject):
             if not s.visible:
                 continue
 
-            # Skip series with no point to draw: empty, or every point has a
-            # NaN, None or infinite coordinate.
-            vertices = s.transformed_vertices()
-            finite   = np.isfinite(vertices)
-            if not finite.all(axis=1).any():
+            bounds = s._bounds()
+            if bounds is None:
                 continue
 
-            cleaned = np.where(finite, vertices, np.nan)
-            sl, sb = np.nanmin(cleaned, axis=0)
-            sr, st = np.nanmax(cleaned, axis=0)
+            sl, sr, sb, st = bounds
             l = min(l, sl)
             b = min(b, sb)
             r = max(r, sr)

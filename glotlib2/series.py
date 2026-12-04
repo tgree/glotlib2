@@ -255,6 +255,22 @@ class Series:
         A = self.transform
         return self.vertices @ A[:2, :2].T + A[:2, 3]
 
+    def _bounds(self):
+        '''
+        Returns the (l, r, b, t) rectangle that holds the series as drawn,
+        with its transform applied, or None if it has no point to draw: it
+        is empty, or every point has a NaN, None or infinite coordinate.
+        '''
+        vertices = self.transformed_vertices()
+        finite   = np.isfinite(vertices)
+        if not finite.all(axis=1).any():
+            return None
+
+        cleaned = np.where(finite, vertices, np.nan)
+        l, b = np.nanmin(cleaned, axis=0)
+        r, t = np.nanmax(cleaned, axis=0)
+        return l, r, b, t
+
     def set_x_data(self, X):
         '''
         Replace the x coordinates of the original vertex data with the new X
