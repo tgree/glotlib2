@@ -12,6 +12,16 @@ def make_label(text):
     return ctx, label
 
 
+def run_deferred(ctx):
+    '''
+    Does the work deferred to the next frame, as a paint would.
+    '''
+    deferred = ctx.deferred[:]
+    ctx.deferred.clear()
+    for f, args, kwargs in deferred:
+        f(*args, **kwargs)
+
+
 class TestLabel(unittest.TestCase):
     def test_set_text(self):
         for text in ('', '1.5'):
@@ -39,3 +49,22 @@ class TestLabel(unittest.TestCase):
                 self.assertIs(label.vertices, vertices)
                 self.assertIs(label.mvp, mvp)
                 self.assertEqual(ctx.deferred, [])
+
+    def test_set_pos(self):
+        _, label = make_label('1.5')
+        label.set_pos((30.7, 40.2))
+        run_deferred(label.ctx)
+        self.assertEqual(label.pos, (30, 40))
+        self.assertEqual(label.mvp[0, 3], 30)
+        self.assertEqual(label.mvp[1, 3], 40)
+
+    @unittest.expectedFailure
+    def test_set_pos_unchanged(self):
+        # Tick labels are also moved on each scroll, mostly to where they
+        # already are: that must not compute their matrix again.
+        _, label = make_label('1.5')
+        mvp      = label.mvp
+        label.set_pos((10.6, 20.3))
+        run_deferred(label.ctx)
+        self.assertEqual(label.pos, (10, 20))
+        self.assertIs(label.mvp, mvp)
