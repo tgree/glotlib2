@@ -58,7 +58,6 @@ class TestLabel(unittest.TestCase):
         self.assertEqual(label.mvp[0, 3], 30)
         self.assertEqual(label.mvp[1, 3], 40)
 
-    @unittest.expectedFailure
     def test_set_pos_unchanged(self):
         # Tick labels are also moved on each scroll, mostly to where they
         # already are: that must not compute their matrix again.
