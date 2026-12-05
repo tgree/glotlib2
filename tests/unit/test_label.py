@@ -25,7 +25,6 @@ class TestLabel(unittest.TestCase):
                 self.assertEqual([d[0] for d in ctx.deferred],
                                  [label._upload_vertices])
 
-    @unittest.expectedFailure
     def test_set_text_unchanged(self):
         # An app with several plots sharing an x axis, scrolling 20 times a
         # second, sets every tick label's text on each scroll, though few
