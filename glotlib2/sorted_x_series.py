@@ -579,7 +579,7 @@ class SortedXMixin:
         # edges, so take in the vertices up to a margin as wide as half the
         # line or point, and a pixel more.
         ncols  = self.plot.fb_w
-        wpx    = (self.width or 0) * ncols / self.plot.w
+        wpx    = (self.width or 0) * self.plot.ctx.r_w
         ppx    = (self.point_width or 0) * self.plot.ctx.r_w
         margin = math.ceil(max(wpx, ppx) / 2) + 1
 

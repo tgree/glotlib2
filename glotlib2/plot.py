@@ -362,6 +362,14 @@ class Plot(GLObject):
         self.fb_w  = round((self.x + self.w) * r_w) - self.fb_x
         self.fb_h  = round((self.y + self.h) * r_h) - self.fb_y
 
+    def _resolution(self):
+        '''
+        Returns the size of the data viewport in points, which artists size
+        their lines by: a line a point wide is then r_w framebuffer pixels
+        wide, even when the viewport isn't a whole number of points.
+        '''
+        return self.fb_w / self.ctx.r_w, self.fb_h / self.ctx.r_h
+
     def _renormalize(self, l, r, b, t):
         '''
         Renormalizes the data but does not update any GL state.  Callable
@@ -817,8 +825,9 @@ class Plot(GLObject):
 
     def _paint_gl(self):
         GL.glViewport(self.fb_x, self.fb_y, self.fb_w, self.fb_h)
+        resolution = self._resolution()
         for ga in self.graph_artists:
-            ga.draw(0, self.mvp32, (self.w, self.h))
+            ga.draw(0, self.mvp32, resolution)
 
         # The border goes over the data, which reaches under it.
         GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)

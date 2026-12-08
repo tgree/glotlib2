@@ -73,7 +73,6 @@ class TestPlotBounds(unittest.TestCase):
         self.assertEqual([e[0] for e in rec.events], ['artist', 'border'])
         self.assertEqual(rec.events[1][1], (0, 0, win.fb_w, win.fb_h))
 
-    @unittest.expectedFailure
     def test_resolution_from_framebuffer(self):
         # Artists size lines from the resolution they are given, in points.
         # It's the viewport's size in points, so that a line a point wide
