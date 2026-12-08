@@ -476,7 +476,8 @@ class Series:
         if not self.visible:
             return
         if self.dmatrix is not None:
-            mvp32 = np.array(self.plot.mvp @ self.dmatrix, dtype=np.float32)
+            mvp32 = np.array(self.plot.draw_mvp @ self.dmatrix,
+                             dtype=np.float32)
 
         # Segment ends overlap at each joint, and the points are drawn over
         # them, so a translucent series would blend those pixels two or three

@@ -1,5 +1,3 @@
-import bisect
-import math
 import unittest
 from unittest import mock
 
@@ -10,36 +8,6 @@ from glotlib2 import matrix
 
 from .fakes import FakeWindow, fake_gl
 from .test_lod import check_reduction, make_data, vbo_keys
-
-
-def grid_columns(s):
-    '''
-    Returns (a, b, bounds), as test_lod.view_columns() does, for the series
-    drawn in its plot's view snapped to the plot's grid: the vertices from
-    a up to b are those in the whole columns that reach a margin past the
-    view on either side, and those from bounds[i] up to bounds[i + 1] fall
-    in column i.  The columns are split at the drawn view's pixel edges
-    and centres, or both, as for test_lod.TestColumnEdges.
-    '''
-    plot   = s.plot
-    g      = plot._x_grid()
-    ncols  = plot.fb_w
-    wpx    = s.width * plot.ctx.r_w
-    margin = math.ceil(wpx / 2) + 1
-    offs   = sorted(((0.5 + wpx / 2) % 1, (0.5 - wpx / 2) % 1))
-    if min(offs[1] - offs[0], 1 - offs[1] + offs[0]) < 1e-6:
-        offs = offs[:1]
-
-    U = (np.arange(-margin - 2, ncols + margin + 2)[:, None] + offs).ravel()
-    U = U[(U >= U[U <= -margin].max()) & (U <= U[U >= ncols + margin].min())]
-    E = g.anchor + (g.k + U) * g.dx
-    A = s.transform
-    if A is not None:
-        E = np.sort((E - A[0][3]) / A[0][0])
-
-    X      = s.vertices[:, 0]
-    bounds = np.array([bisect.bisect_left(X, e) for e in E])
-    return bounds[0], bounds[-1], bounds
 
 
 class Recorder:
@@ -102,7 +70,6 @@ class GridTest(unittest.TestCase):
 
 
 class TestGrid(GridTest):
-    @unittest.expectedFailure
     def test_static_view(self):
         # A new view is drawn where it is.
         plot = self.win.add_plot()
@@ -113,7 +80,6 @@ class TestGrid(GridTest):
         self.assertEqual(g.anchor, 1000)
         self.assertAlmostEqual(g.dx * plot.fb_w, 4000)
 
-    @unittest.expectedFailure
     def test_slides(self):
         # Sliding the view keeps the grid: the view is drawn snapped to
         # the nearest whole pixel of it, phi pixels away.
@@ -128,7 +94,6 @@ class TestGrid(GridTest):
             self.assertAlmostEqual(g.phi, u - round(u), places=6)
             self.assertLessEqual(abs(g.phi), 0.5)
 
-    @unittest.expectedFailure
     def test_new_grid(self):
         # A new span, a resize or a new scale factor starts a new grid at
         # the view's left edge.
@@ -150,7 +115,6 @@ class TestGrid(GridTest):
         plot._handle_resize()
         self.assertEqual(plot._x_grid().phi, 0)
 
-    @unittest.expectedFailure
     def test_shift(self):
         # A plot with a reduced series draws everything in the view
         # snapped to its grid.
@@ -165,6 +129,16 @@ class TestGrid(GridTest):
                 p = mvp @ plot.rmatrix @ (x, 0, 0, 1)
                 self.assertAlmostEqual(p[0], u, delta=1e-5)
 
+    def test_no_area(self):
+        # A plot with no pixels has no grid, and draws nothing reduced.
+        plot = self.win.add_plot()
+        s    = self.add_series(plot)
+        self.win.ctx_w = 1
+        self.win.fb_w  = 2
+        plot._handle_resize()
+        self.assertEqual(plot.fb_w, 0)
+        self.assertFalse(s._update_view())
+
     def test_no_shift(self):
         # A plot with no reduced series draws its view where it is.
         plot = self.win.add_plot()
@@ -172,7 +146,6 @@ class TestGrid(GridTest):
         slide(plot, 0.3)
         np.testing.assert_array_equal(paint(plot), plot.mvp32)
 
-    @unittest.expectedFailure
     def test_shared_grid(self):
         # The grid stays when a series is reloaded or gets a new width,
         # and plots of the same width that share x share it.
@@ -210,18 +183,15 @@ class TestGridReduction(GridTest):
             slide(plot, px)
             with self.subTest(px=px, **kwargs):
                 s._update_view()
-                check_reduction(self, self.gl, s, keys, grid_columns)
+                check_reduction(self, self.gl, s, keys)
 
-    @unittest.expectedFailure
     def test_lines(self):
         for width in (1, 2, 1.5):
             self.check_slides(width=width)
 
-    @unittest.expectedFailure
     def test_steps(self):
         self.check_slides(steps=True)
 
-    @unittest.expectedFailure
     def test_flip(self):
         self.check_slides(flip=True)
         self.check_slides(flip=True, width=1.5)

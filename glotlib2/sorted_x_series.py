@@ -5,6 +5,7 @@ import numpy as np
 from OpenGL import GL
 
 from . import vbo
+from .m4_cells import CellGrid, M4Cells
 from .series import Series, _check_index
 from .step_series import StepSeries
 
@@ -21,10 +22,6 @@ BUILD_CHUNK = 1 << 17
 # would be drawn.
 LOD_THRESHOLD = 8
 
-# Column edges closer than this, in pixels, are merged: only those that
-# float rounding split, for lines a whole number of pixels wide.
-MERGE_OFFSETS = 1e-6
-
 
 def _check_x(X):
     '''
@@ -37,28 +34,6 @@ def _check_x(X):
     if not (np.isfinite(X[0]) and np.isfinite(X[-1]) and
             np.all(X[1:] >= X[:-1])):
         raise ValueError('X must be finite and non-decreasing')
-
-
-def _bisect_left(X, targets, lo, hi):
-    '''
-    Vectorized bisect.bisect_left(X, t, lo, hi) for each t in the sorted
-    array targets.  X may be a strided view, which np.searchsorted() would
-    copy whole, so this only reads a sample of it and then searches between
-    the samples.
-    '''
-    n    = hi - lo
-    step = max(1, n // (4 * len(targets) + 1))
-    j    = np.searchsorted(X[lo:hi:step], targets)
-    L    = np.where(j > 0, lo + (j - 1) * step + 1, lo)
-    H    = np.minimum(lo + j * step, hi)
-    while True:
-        active = L < H
-        if not active.any():
-            return L
-        M  = (L + H) >> 1
-        go = X[np.where(active, M, lo)] < targets
-        L  = np.where(active & go, M + 1, L)
-        H  = np.where(active & ~go, M, H)
 
 
 class _Level:
@@ -295,7 +270,11 @@ class SortedXMixin:
     and steps are drawn through a reduction of the data instead: the first,
     last, smallest and largest point in each pixel column (the M4 reduction
     of Jugel et al., 2014), which looks the same when drawn.  A min/max
-    pyramid over the data makes that reduction cheap at any zoom.  Points
+    pyramid over the data makes that reduction cheap at any zoom.  The
+    columns are those of a grid fixed in data X, which the plot's x axis
+    keeps while the view slides at the same span; a plot with a reduced
+    series draws its view snapped to the nearest pixel of that grid, less
+    than half a pixel away, so that the columns stay pixel columns.  Points
     can't be reduced without losing some, so they are only culled.  Lines
     are only reduced while the series' transform keeps X and Y apart.
 
@@ -314,6 +293,7 @@ class SortedXMixin:
         self.lod_vbo        = vbo.VBO(plot.ctx, np.empty((0, 2)))
         self.lod_line_vao   = None
         self.lod_key        = None
+        self.cells          = M4Cells()
         self.data_version   = 0
         self.norm_version   = 0
         self.vbo_valid      = (0, 0)
@@ -368,6 +348,7 @@ class SortedXMixin:
         X = np.asarray(X, dtype=np.float64)
         _check_x(X)
         self.vbo_valid = (0, 0)
+        self.cells.clear()
         super().set_x_y_data(X, Y)
 
     def _renormalize_vbo(self):
@@ -508,71 +489,11 @@ class SortedXMixin:
                                       (0, 0, 0, 0), (1, 1, 1, 1))
         return corners[0].min(), corners[0].max()
 
-    @staticmethod
-    def _column_edges(xlo, xhi, flip, ncols, wpx, margin):
-        '''
-        Returns the data X of the edges between the columns that the view
-        from xlo to xhi, ncols pixels wide, is split into for the reduction,
-        extended margin pixels to either side; flip is True if the view shows
-        xhi on the left.  Lines are wpx pixels wide.
-
-        A line covers the pixels whose centres are within wpx / 2 of it, so
-        a vertex covers the same pixels wherever it is in a column that has
-        no pixel centre +/- wpx / 2 in it.  Splitting the view there makes
-        the reduction draw the same pixels as the whole data: at pixel edges
-        for lines an odd number of pixels wide, at pixel centres for even
-        widths, and at both offsets for other widths.
-        '''
-        offsets = sorted(((0.5 + wpx / 2) % 1, (0.5 - wpx / 2) % 1))
-        gap     = abs(offsets[0] - offsets[1])
-        if min(gap, 1 - gap) < MERGE_OFFSETS:
-            offsets = offsets[:1]
-        p = np.arange(-margin - 1, ncols + margin + 1)
-        u = (p[:, None] + offsets).ravel()
-        u = u[(u > -margin) & (u < ncols + margin)]
-        if flip:
-            u = ncols - u[::-1]
-        return xlo + (xhi - xlo) * (u / ncols)
-
-    def _lod_vertices(self, a, b, edges):
-        '''
-        Returns the indices of the vertices to draw lines through, where
-        vertices a up to b are those in view, give or take a margin, and
-        edges holds the X of the edges between the columns the view is split
-        into: the first, last, smallest and largest in each column, in order,
-        plus the vertices just before a and at b, if any, so that lines reach
-        out of the view.
-        '''
-        X = self.vertices[:, 0]
-        N = len(X)
-
-        # Split the vertices in view into the columns, dropping empty ones.
-        bounds       = np.empty(len(edges) + 2, dtype=np.int64)
-        bounds[0]    = a
-        bounds[-1]   = b
-        bounds[1:-1] = _bisect_left(X, edges, a, b)
-        starts = bounds[:-1]
-        stops  = bounds[1:]
-        keep   = stops > starts
-        starts = starts[keep]
-        stops  = stops[keep]
-
-        _, mini, _, maxi = self.pyramid.query(self.vertices[:, 1], starts,
-                                              stops)
-        I = np.column_stack((starts, mini, maxi, stops - 1))
-        I.sort(axis=1)
-        I = I.ravel()
-        if len(I):
-            I = I[np.concatenate(([True], I[1:] != I[:-1]))]
-
-        before = [a - 1] if a > 0 else []
-        after  = [b] if b < N else []
-        return np.concatenate((before, I, after)).astype(np.int64)
-
     def _update_view(self):
         '''
         Works out which vertices to draw for the plot's current view, and
         uploads the reduced data if lines are to be drawn through it.
+        Returns True if they are.
         '''
         # Lines and points just outside the view still cover pixels at its
         # edges, so take in the vertices up to a margin as wide as half the
@@ -594,37 +515,42 @@ class SortedXMixin:
         self.points_to_draw = (first, n)
         self.lines_to_draw  = (self.line_vao, self.vert_vbo, first, n)
 
+        g = self.plot._x_grid()
         if (not self.width or not self._keeps_axes_apart() or
-                b - a <= self.lod_threshold * ncols):
+                b - a <= self.lod_threshold * ncols or not g.dx > 0):
             self._normalize_vbo_range(first, first + n)
-            return
+            return False
         if self.point_width:
             self._normalize_vbo_range(first, first + n)
 
-        xlo, xhi = self._view_x_range()
-        flip = self.transform is not None and self.transform[0][0] < 0
-        key  = (a, b, xlo, xhi, flip, ncols, wpx, margin, self.data_version,
-                self.norm_version)
+        # Reduce the cells that cover the view snapped to the plot's grid,
+        # where the plot is then drawn, and the margin.
+        A        = self.transform
+        a00, a03 = (1, 0) if A is None else (A[0][0], A[0][3])
+        grid     = CellGrid.for_plot(g.anchor, g.dx, a00, a03, wpx)
+        if a00 > 0:
+            v_lo, v_hi = g.k - margin, g.k + ncols + margin
+        else:
+            v_lo, v_hi = -g.k - ncols - margin, -g.k + margin
+        c_lo, c_hi = grid.cell_range(v_lo, v_hi)
+        I = self.cells.update(X, self.vertices[:, 1], self.pyramid, grid,
+                              c_lo, c_hi)
+
+        key = (I.tobytes(), self.data_version, self.norm_version)
         if key != self.lod_key:
-            edges = self._column_edges(xlo, xhi, flip, ncols, wpx, margin)
-            I = self._lod_vertices(a, b, edges)
             V = self.vertices[I]
             self.lod_vbo._set_x_y_data_now(*self._normalize(V[:, 0],
                                                             V[:, 1]))
             self.lod_key = key
         self.lines_to_draw = (self.lod_line_vao, self.lod_vbo, 0,
                               len(self.lod_vbo))
+        return True
 
     def _line_vertices(self):
         return self.lines_to_draw
 
     def _point_vertices(self):
         return self.points_to_draw
-
-    def draw(self, z, mvp32, resolution):
-        if self.visible:
-            self._update_view()
-        super().draw(z, mvp32, resolution)
 
 
 class SortedXSeries(SortedXMixin, Series):

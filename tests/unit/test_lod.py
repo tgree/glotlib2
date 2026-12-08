@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from glotlib2 import matrix
-from glotlib2.sorted_x_series import SortedXMixin
+from glotlib2.m4_cells import CellGrid
 
 from .fakes import FakeWindow, fake_gl
 
@@ -13,10 +13,16 @@ from .fakes import FakeWindow, fake_gl
 class TestColumnEdges(unittest.TestCase):
     def edges(self, wpx, ncols=10, flip=False):
         '''
-        Returns the column edges of a view from 0 to ncols, ncols pixels
-        wide, for lines wpx pixels wide, in pixels.
+        Returns the column edges inside a view of plot X from 0 to ncols,
+        ncols pixels wide, for lines wpx pixels wide, in data X, with the
+        transform X = ncols - plot X if flip.
         '''
-        return SortedXMixin._column_edges(0, ncols, flip, ncols, wpx, 0)
+        a00, a03   = (-1, ncols) if flip else (1, 0)
+        grid       = CellGrid.for_plot(0, 1, a00, a03, wpx)
+        v_lo, v_hi = (-ncols, 0) if flip else (0, ncols)
+        c_lo, c_hi = grid.cell_range(v_lo, v_hi)
+        E = grid.edges(np.arange(c_lo, c_hi + 1))
+        return E[(E > 0) & (E < ncols)]
 
     def test_odd_width(self):
         # Lines an odd number of pixels wide cover the same pixels wherever
@@ -54,7 +60,7 @@ class TestColumnEdges(unittest.TestCase):
         self.check_two_offsets((1.004, 2.996))
 
     def test_flip(self):
-        # A flipped view puts its edges at the same distances from the
+        # A flipped series puts its edges at the same distances from the
         # pixel edges, counted from the right.
         for wpx in (1, 2, 1.5):
             with self.subTest(wpx=wpx):
@@ -113,55 +119,47 @@ def drawn_indices(gl, s, keys):
     return I, line_vbo is s.lod_vbo
 
 
-def view_columns(s, xlo, xhi):
+def grid_columns(s):
     '''
-    Returns (a, b, bounds) for the series drawn in a view from xlo to xhi
-    in data X: the vertices from a up to b are those it must take in, and
-    those from bounds[i] up to bounds[i + 1] fall in column i, when the
-    view is split for the reduction.  The view is the plot's x range,
-    mapped back through the series' transform.
+    Returns (a, b, bounds) for the series drawn in its plot's view snapped
+    to the plot's grid: the vertices from a up to b are those in the whole
+    columns that reach a margin past the view on either side, and those
+    from bounds[i] up to bounds[i + 1] fall in column i.  The columns are
+    split at the drawn view's pixel edges or centres, or both, as for
+    TestColumnEdges.
     '''
     plot   = s.plot
+    g      = plot._x_grid()
     ncols  = plot.fb_w
     wpx    = s.width * plot.ctx.r_w
     margin = math.ceil(wpx / 2) + 1
-    flip   = s.transform is not None and s.transform[0][0] < 0
-    mx     = margin * (xhi - xlo) / ncols
-    X      = s.vertices[:, 0]
-    a      = bisect.bisect_left(X, xlo - mx)
-    b      = bisect.bisect_right(X, xhi + mx)
-    edges  = SortedXMixin._column_edges(xlo, xhi, flip, ncols, wpx, margin)
-    bounds = np.concatenate(([a], a + np.searchsorted(X[a:b], edges), [b]))
-    return a, b, bounds
+    offs   = sorted(((0.5 + wpx / 2) % 1, (0.5 - wpx / 2) % 1))
+    if min(offs[1] - offs[0], 1 - offs[1] + offs[0]) < 1e-6:
+        offs = offs[:1]
 
-
-def view_x(s):
-    '''
-    Returns the range of data X, before the series' transform, that the
-    series' reduction is laid out for.
-    '''
-    l, r = s.plot.x_axis.min, s.plot.x_axis.max
-    A    = s.transform
+    U = (np.arange(-margin - 2, ncols + margin + 2)[:, None] + offs).ravel()
+    U = U[(U >= U[U <= -margin].max()) & (U <= U[U >= ncols + margin].min())]
+    E = g.anchor + (g.k + U) * g.dx
+    A = s.transform
     if A is not None:
-        l, r = sorted(((l - A[0][3]) / A[0][0], (r - A[0][3]) / A[0][0]))
-    return l, r
+        E = np.sort((E - A[0][3]) / A[0][0])
+
+    X      = s.vertices[:, 0]
+    bounds = np.array([bisect.bisect_left(X, e) for e in E])
+    return bounds[0], bounds[-1], bounds
 
 
-def check_reduction(test, gl, s, keys, columns=None):
+def check_reduction(test, gl, s, keys):
     '''
     Checks, for the unittest.TestCase test, that the series draws its
     lines through the reduction, and that the vertices its line VBO holds
-    are those a brute-force reduction picks, column by column; keys is
-    from vbo_keys().  columns(s) returns (a, b, bounds) as view_columns()
-    does, for the view the series is drawn in.
+    are those a brute-force reduction picks, column by column, in the
+    columns of grid_columns(); keys is from vbo_keys().
     '''
     I, lod = drawn_indices(gl, s, keys)
     test.assertTrue(lod)
     N = len(s.vertices)
-    if columns is None:
-        a, b, bounds = view_columns(s, *view_x(s))
-    else:
-        a, b, bounds = columns(s)
+    a, b, bounds = grid_columns(s)
 
     # The vertices just outside, so that lines reach out of the view.
     # Vertices that are the same in the VBO can't be told apart, and
