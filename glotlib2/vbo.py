@@ -40,6 +40,7 @@ class BaseVBO:
         self.gl_type     = gl_type
         self.ncomponents = 2    # Always (x, y) for now.
         self.capacity    = 0
+        self.reserved    = 0
 
         # The range of vertices to upload, or None, and whether an upload is
         # deferred.
@@ -83,6 +84,15 @@ class BaseVBO:
         self.vbo      = None
         self.capacity = 0
 
+    def reserve(self, n):
+        '''
+        Makes the GL buffer hold exactly n vertices, at the next paint, if
+        it holds fewer.  It grows from there as usual if it has to.
+        '''
+        self.reserved = n
+        if self.capacity < n:
+            self._queue_flush()
+
     def _mark_dirty(self, lo, hi):
         '''
         Arranges for the vertices from lo to hi (exclusive) to be uploaded at
@@ -95,6 +105,13 @@ class BaseVBO:
                 lo = min(lo, self._dirty[0])
                 hi = max(hi, self._dirty[1])
             self._dirty = (lo, hi)
+        self._queue_flush()
+
+    def _queue_flush(self):
+        '''
+        Defers _flush() to the next paint, unless it already is.
+        '''
+        with self._lock:
             if self._flush_queued:
                 return
             self._flush_queued = True
@@ -102,20 +119,23 @@ class BaseVBO:
 
     def _flush(self):
         '''
-        Uploads the vertices marked dirty, as they are now.
+        Uploads the vertices marked dirty, as they are now, after enlarging
+        the GL buffer if it has to be.
         '''
         with self._lock:
             self._flush_queued = False
             dirty, self._dirty = self._dirty, None
-        if dirty is not None:
-            self._upload_now(dirty[0], min(dirty[1], len(self)))
+        lo, hi = dirty or (0, 0)
+        self._upload_now(lo, min(hi, len(self)))
 
     def _upload_now(self, lo, hi):
         '''
         Writes the vertices from lo to hi (exclusive) to the GL buffer.  If
-        the buffer can't hold all the vertices, it is enlarged first, and
-        those in _keep_range() are written to it again.  Does nothing once
-        the buffer has been freed.  The context must be active.
+        the buffer can't hold all the vertices, or the number reserved, it
+        is enlarged first, to the number reserved or else twice what is
+        needed, and the vertices in _keep_range() are written to it again.
+        Does nothing once the buffer has been freed.  The context must be
+        active.
         '''
         if self.vbo is None:
             return
@@ -124,8 +144,11 @@ class BaseVBO:
 
         ranges = [(lo, hi)]
         n      = len(self)
-        if self.capacity < n:
-            self.capacity = ceil_pow2(n)
+        if self.capacity < max(n, self.reserved):
+            if self.reserved >= n:
+                self.capacity = self.reserved
+            else:
+                self.capacity = ceil_pow2(n)
             GL.glBufferData(GL.GL_ARRAY_BUFFER,
                             4 * self.ncomponents * self.capacity,
                             None, self.gl_type)

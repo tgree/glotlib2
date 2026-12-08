@@ -178,6 +178,31 @@ class Series:
             self._vbuf = buf
         self._vertices = self._vbuf[:n]
 
+    def _nvertices(self, npoints):
+        '''
+        Returns the number of vertices that npoints data points take.
+        '''
+        return npoints
+
+    def reserve(self, npoints):
+        '''
+        Makes room for exactly npoints data points, in the series' vertex
+        array and GL buffer, if it has less.  While the series has no more
+        points than that, appends and reloads with set_x_y_data() then never
+        move its data or allocate more for it, and nothing shrinks, so an
+        app that keeps its series to a size knows the memory they take: 16
+        bytes per vertex, and 8 on the GPU.  Past that, the room doubles as
+        usual.  Call it before the series grows that big.
+        '''
+        nv = self._nvertices(npoints)
+        if nv > len(self._vbuf):
+            n          = len(self._vertices)
+            buf        = np.empty((nv, 2))
+            buf[:n]    = self._vertices
+            self._vbuf = buf
+            self._vertices = buf[:n]
+        self.vert_vbo.reserve(nv)
+
     def show(self):
         self.visible = True
         self.plot.ctx.mark_dirty()

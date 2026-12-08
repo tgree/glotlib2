@@ -184,7 +184,6 @@ class TestReload(unittest.TestCase):
                     self.assertTrue(np.shares_memory(V, s.vertices))
                 self.assertEqual(len(gl.allocs), allocs)
 
-    @unittest.expectedFailure
     def test_reserve(self):
         # A series given room for N points should never move its data, nor
         # its GL buffer or pyramid, while it holds no more, and then only
@@ -194,7 +193,7 @@ class TestReload(unittest.TestCase):
             with self.subTest(cls=cls.__name__), fake_gl() as gl:
                 s  = make_series(cls, 10)
                 nv = 2 * N - 1 if isinstance(s, StepSeries) else N
-                s.reserve(N)    # pylint: disable=no-member
+                s.reserve(N)
                 paint(s)
                 self.assertEqual(len(s._vbuf), nv)
                 V = s.vertices

@@ -32,6 +32,9 @@ class StepSeries(series.Series):
         vs[:, 1]    = _step_y(vertices[:, 1])
         return vs
 
+    def _nvertices(self, npoints):
+        return max(2 * npoints - 1, 0)
+
     def npoints(self):
         '''
         Returns the number of data points in the series.  Each point after

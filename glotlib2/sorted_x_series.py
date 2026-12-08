@@ -68,25 +68,36 @@ class _Level:
     smallest and largest finite Y in it and their vertex indices.  A block
     with no finite Y has a min of +inf and a max of -inf.  The arrays have
     spare capacity at the end so that appends are cheap; only the first n
-    entries are valid.
+    entries are valid.  They hold at least the number of blocks reserved.
     '''
-    def __init__(self):
-        self.n    = 0
-        self.minv = np.empty(0)
-        self.maxv = np.empty(0)
-        self.mini = np.empty(0, dtype=np.int64)
-        self.maxi = np.empty(0, dtype=np.int64)
+    def __init__(self, reserved=0):
+        self.n        = 0
+        self.reserved = 0
+        self.minv     = np.empty(0)
+        self.maxv     = np.empty(0)
+        self.mini     = np.empty(0, dtype=np.int64)
+        self.maxi     = np.empty(0, dtype=np.int64)
+        self.reserve(reserved)
+
+    def reserve(self, n):
+        self.reserved = n
+        if n > len(self.minv):
+            self._realloc(n)
 
     def resize(self, n):
-        if n > len(self.minv) or n < len(self.minv) // 4:
-            cap = vbo.ceil_pow2(n) if n else 0
-            keep = min(n, self.n)
-            for name in ('minv', 'maxv', 'mini', 'maxi'):
-                old = getattr(self, name)
-                new = np.empty(cap, dtype=old.dtype)
-                new[:keep] = old[:keep]
-                setattr(self, name, new)
+        cap  = len(self.minv)
+        want = self.reserved if n <= self.reserved else vbo.ceil_pow2(n)
+        if n > cap or (n < cap // 4 and want < cap):
+            self._realloc(want)
         self.n = n
+
+    def _realloc(self, cap):
+        keep = min(cap, self.n)
+        for name in ('minv', 'maxv', 'mini', 'maxi'):
+            old = getattr(self, name)
+            new = np.empty(cap, dtype=old.dtype)
+            new[:keep] = old[:keep]
+            setattr(self, name, new)
 
 
 class MinMaxPyramid:
@@ -103,7 +114,16 @@ class MinMaxPyramid:
     front, offsetting the indices, without rebuilding the rest.
     '''
     def __init__(self):
-        self.levels = []
+        self.levels   = []
+        self.reserved = 0
+
+    def reserve(self, nvertices):
+        '''
+        Makes the levels hold at least the blocks of nvertices vertices.
+        '''
+        self.reserved = nvertices
+        for i, level in enumerate(self.levels):
+            level.reserve(nvertices >> (FIRST_LEVEL + i))
 
     def update(self, Y, start, stop):
         '''
@@ -116,7 +136,7 @@ class MinMaxPyramid:
         i = 0
         while N >> k:
             if i == len(self.levels):
-                self.levels.append(_Level())
+                self.levels.append(_Level(self.reserved >> k))
             level = self.levels[i]
             n     = N >> k
             j0    = min(start >> k, level.n)
@@ -357,6 +377,10 @@ class SortedXMixin:
         # they are drawn.
         self.norm_version += 1
         self.vbo_valid      = (0, 0)
+
+    def reserve(self, npoints):
+        super().reserve(npoints)
+        self.pyramid.reserve(self._nvertices(npoints))
 
     def _vbo_keep_range(self):
         return self.vbo_valid
