@@ -169,6 +169,35 @@ class TestGrid(GridTest):
         self.assertEqual(plot._x_grid().phi, phi)
         self.assertEqual(plot2._x_grid().phi, phi)
 
+    @unittest.expectedFailure
+    def test_axis_shared_with_y(self):
+        # An axis can be one plot's y axis and another's x axis, as for a
+        # histogram of a time series that pans as the series is dragged up
+        # and down.  The grid follows the axis whichever plot moves it.
+        ts    = self.win.add_plot(bounds=(0, 0, 1, 0.5))
+        hist  = self.win.add_plot(bounds=(0, 0.5, 1, 1), sharex=ts.y_axis)
+        s     = self.add_series(hist)
+        keys  = vbo_keys(s)
+        X     = s.vertices[:, 0]
+        lo, hi = X[50000], X[150000]
+        moved  = 0
+        for px in (0, 0.3, 0.3):
+            d = px * (hi - lo) / hist.fb_w
+            moved += px
+            lo, hi = lo + d, hi + d
+            ts._set_axes_from_limits(0, 1, lo, hi)
+            with self.subTest(px=px):
+                mvp = paint(hist)
+                g   = hist._x_grid()
+                self.assertAlmostEqual(g.dx * hist.fb_w / (hi - lo), 1)
+                self.assertAlmostEqual(g.phi, moved - round(moved),
+                                       places=6)
+                tol = 1 / hist.fb_w
+                for x, u in ((lo, -1), (hi, 1)):
+                    p = mvp @ hist.rmatrix @ (x, 0, 0, 1)
+                    self.assertAlmostEqual(p[0], u, delta=tol)
+                check_reduction(self, self.gl, s, keys)
+
 
 class TestGridReduction(GridTest):
     '''
