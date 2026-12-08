@@ -6,6 +6,9 @@ import numpy as np
 import glotlib2.series
 import glotlib2.sorted_x_series
 import glotlib2.vbo
+from glotlib2 import matrix
+from glotlib2.label import Label
+from glotlib2.plot import Plot
 
 
 class FakeContext:
@@ -39,6 +42,54 @@ class FakeContext:
         pass
 
 
+class FakeDelegate:
+    '''
+    Stands in for a GLContextDelegate that ignores every event.
+    '''
+    def handle_plot_view_moved(self, plot):
+        pass
+
+    def handle_h_tick_factor_changed(self, plot, old_h_tick_factor):
+        pass
+
+    def handle_v_tick_factor_changed(self, plot, old_v_tick_factor):
+        pass
+
+
+class FakeWindow(FakeContext):
+    '''
+    A FakeContext with a size, as a GLContext has once its window is shown:
+    ctx_w by ctx_h points, drawn into a framebuffer r times as big, so that
+    real Plots can be added to it with add_plot().  Tick labels aren't
+    drawn: the work they defer is dropped.
+    '''
+    def __init__(self, ctx_w=800, ctx_h=600, r=1):
+        super().__init__()
+        self.delegate = FakeDelegate()
+        self.mouse_x  = None
+        self.mouse_y  = None
+        self.ctx_w    = ctx_w
+        self.ctx_h    = ctx_h
+        self.fb_w     = round(ctx_w * r)
+        self.fb_h     = round(ctx_h * r)
+        self.r_w      = self.fb_w / ctx_w
+        self.r_h      = self.fb_h / ctx_h
+        self.mvp      = matrix.ortho(0, ctx_w, 0, ctx_h, -1, 1)
+
+    def _defer(self, f, *args, **kwargs):
+        if not isinstance(getattr(f, '__self__', None), Label):
+            super()._defer(f, *args, **kwargs)
+
+    def add_plot(self, bounds=(0, 0, 1, 1), **kwargs):
+        '''
+        Returns a new Plot over bounds, a fraction of the window, set up as
+        when the window is first drawn.
+        '''
+        plot = Plot(self, bounds=bounds, label_font=FakeFont(), **kwargs)
+        plot._init_gl()
+        return plot
+
+
 class FakePlot:
     '''
     Stands in for a Plot that a series can belong to, with the identity as
@@ -59,6 +110,7 @@ class FakeFont:
     '''
     CHAR_W = 7
     CHAR_H = 12
+    size   = CHAR_H
 
     def __init__(self):
         self.nlayouts = 0
