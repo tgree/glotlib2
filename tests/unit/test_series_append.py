@@ -67,7 +67,6 @@ class TestAppend(unittest.TestCase):
                     for a in list(args) + list(kwargs.values()):
                         self.assertNotIsInstance(a, np.ndarray)
 
-    @unittest.expectedFailure
     def test_allocates_little(self):
         # An append that fits in the room to spare, and the paint after it,
         # should allocate memory for the new points, not for the series.

@@ -86,7 +86,8 @@ class Series:
         self.line_vao_first = {}
 
         self.line_vao  = None
-        self.vert_vbo  = vbo.VBO(plot.ctx, self.vertices)
+        self.vert_vbo  = vbo.SeriesVBO(plot.ctx, len(self.vertices),
+                                       self._vbo_data, self._vbo_keep_range)
         self.geom_vbo  = vbo.StaticVBO(plot.ctx, INSTANCE_GEOMETRY)
         self.point_vao = None
 
@@ -205,14 +206,34 @@ class Series:
 
     def _renormalize_vbo(self):
         '''
-        Normalizes the vertices again for renormalize() and sends them to the
-        VBO.
+        Arranges for the VBO to get the vertices normalized again, for
+        renormalize().
         '''
-        if len(self.vertices) == 0:
-            return
+        self.vert_vbo._mark_dirty(0, len(self.vertices))
 
-        X, Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
-        self.vert_vbo.set_x_y_data(X, Y)
+    def _vbo_data(self, lo, hi):
+        '''
+        Returns the vertices from lo to hi (exclusive) normalized for the
+        current base, as float32, for the VBO to upload.
+        '''
+        V = self.vertices[lo:hi]
+        D = np.empty((len(V), 2), dtype=np.float32)
+        D[:, 0], D[:, 1] = self._normalize(V[:, 0], V[:, 1])
+        return D
+
+    def _vbo_keep_range(self):
+        '''
+        Returns the range of vertices the VBO should upload again when its
+        GL buffer grows: all of them.
+        '''
+        return 0, len(self.vertices)
+
+    def _vbo_changed(self, lo, hi):
+        '''
+        Called after the vertices from lo to hi (exclusive) have changed, or
+        been added at the end, to upload them.
+        '''
+        self.vert_vbo._mark_dirty(lo, hi)
 
     def _normalize(self, X, Y):
         '''
@@ -234,14 +255,6 @@ class Series:
         if m[1][0]:
             V_Y += X * m[1][0]
         return V_X, V_Y
-
-    def _mixes_axes(self):
-        '''
-        Returns True if the base transform mixes x and y, so that changing
-        one data coordinate changes both VBO coordinates.
-        '''
-        return (self.base is not None and
-                (self.base[0][1] != 0 or self.base[1][0] != 0))
 
     def set_transform(self, T):
         '''
@@ -332,11 +345,7 @@ class Series:
         X = np.asarray(X, dtype=np.float64)
         self.vertices[:, 0] = X
         self._vertices_changed(0, len(self.vertices))
-        V_X, V_Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
-        if self._mixes_axes():
-            self.vert_vbo.set_x_y_data(V_X, V_Y)
-        else:
-            self.vert_vbo.set_x_data(V_X)
+        self._vbo_changed(0, len(self.vertices))
 
     def set_y_data(self, Y):
         '''
@@ -347,19 +356,15 @@ class Series:
         Y = np.asarray(Y, dtype=np.float64)
         self.vertices[:, 1] = Y
         self._vertices_changed(0, len(self.vertices))
-        V_X, V_Y = self._normalize(self.vertices[:, 0], self.vertices[:, 1])
-        if self._mixes_axes():
-            self.vert_vbo.set_x_y_data(V_X, V_Y)
-        else:
-            self.vert_vbo.set_y_data(V_Y)
+        self._vbo_changed(0, len(self.vertices))
 
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
         Y = np.asarray(Y, dtype=np.float64)
         self._set_vertices(np.column_stack((X, Y)))
         self._vertices_changed(0, len(self.vertices))
-        X, Y = self._normalize(X, Y)
-        self.vert_vbo.set_x_y_data(X, Y)
+        self.vert_vbo.resize(len(self.vertices))
+        self._vbo_changed(0, len(self.vertices))
 
     def _vertices_changed(self, start, stop):
         '''
@@ -393,9 +398,8 @@ class Series:
         self._vertices[index:end, 0] = X
         self._vertices[index:end, 1] = Y
         self._vertices_changed(index, end)
-
-        X, Y = self._normalize(X, Y)
-        self.vert_vbo.sub_x_y_data(index, X, Y)
+        self.vert_vbo.resize(len(self.vertices))
+        self._vbo_changed(index, end)
 
     def append_x_y_data(self, X, Y):
         self.sub_x_y_data(self.npoints(), X, Y)

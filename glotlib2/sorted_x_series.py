@@ -358,6 +358,9 @@ class SortedXMixin:
         self.norm_version += 1
         self.vbo_valid      = (0, 0)
 
+    def _vbo_keep_range(self):
+        return self.vbo_valid
+
     def _normalize_vbo_range(self, start, stop):
         '''
         Makes sure that the VBO holds the vertices from start to stop
@@ -376,9 +379,7 @@ class SortedXMixin:
             self.vbo_valid = (min(start, lo), max(stop, hi))
 
         for p0, p1 in pieces:
-            V = self.vertices[p0:p1]
-            self.vert_vbo._sub_x_y_data_now(p0, *self._normalize(V[:, 0],
-                                                                 V[:, 1]))
+            self.vert_vbo._upload_now(p0, p1)
 
     def index_range(self, x0, x1):
         '''
