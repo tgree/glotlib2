@@ -48,7 +48,6 @@ class TestAppend(unittest.TestCase):
                         moves += 1
                 self.assertLessEqual(moves, 12)
 
-    @unittest.expectedFailure
     def test_queues_one_upload(self):
         # While no paint does the deferred work, as when the window is
         # hidden, appends should leave one upload waiting for each buffer,

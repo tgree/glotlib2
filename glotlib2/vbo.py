@@ -1,4 +1,5 @@
 import math
+import threading
 from ctypes import c_void_p
 
 import numpy as np
@@ -13,15 +14,24 @@ class VBO:
     '''
     This class holds a set of (x, y) vertices in float32 format, bound to a
     hardware VBO.
+
+    Changes are uploaded at the next paint, which reads the vertices as
+    they are then: the VBO remembers one range of vertices to upload and
+    defers a single upload for it, however many changes are made first.
     '''
     def __init__(self, ctx, vertices, gl_type=GL.GL_DYNAMIC_DRAW):
         # Model fields.
-        self.ctx           = ctx
-        self.init_vertices = np.array(vertices, dtype=np.float32)
-        self.vertices      = self.init_vertices
-        self.gl_type       = gl_type
-        self.ncomponents   = 2    # Always (x, y) for now.
-        self.capacity      = 0
+        self.ctx         = ctx
+        self.vertices    = np.array(vertices, dtype=np.float32)
+        self.gl_type     = gl_type
+        self.ncomponents = 2    # Always (x, y) for now.
+        self.capacity    = 0
+
+        # The range of vertices to upload, or None, and whether an upload is
+        # deferred.
+        self._lock         = threading.Lock()
+        self._dirty        = None
+        self._flush_queued = False
 
         # Data fields.
         self.vbo = None
@@ -37,8 +47,7 @@ class VBO:
         and that value will be assigned to all vertices.
         '''
         self.vertices[:, 0] = X
-        self.ctx._defer(self._sub_vbo_range, 0, len(self.vertices),
-                        self.vertices)
+        self._mark_dirty(0, len(self))
 
     def set_y_data(self, Y):
         '''
@@ -48,8 +57,7 @@ class VBO:
         and that value will be assigned to all vertices.
         '''
         self.vertices[:, 1] = Y
-        self.ctx._defer(self._sub_vbo_range, 0, len(self.vertices),
-                        self.vertices)
+        self._mark_dirty(0, len(self))
 
     def set_x_y_data(self, X, Y):
         '''
@@ -61,7 +69,7 @@ class VBO:
             np.asarray(X, dtype=np.float32),
             np.asarray(Y, dtype=np.float32)
         ))
-        self.ctx._defer(self._sub_vbo_range, 0, len(X), self.vertices)
+        self._mark_dirty(0, len(self))
 
     def sub_x_y_data(self, index, X, Y):
         '''
@@ -80,7 +88,7 @@ class VBO:
             sub_data,
             self.vertices[index + len(X):]
         ))
-        self.ctx._defer(self._sub_vbo_range, index, len(X), self.vertices)
+        self._mark_dirty(index, index + len(X))
 
     def _set_x_y_data_now(self, X, Y):
         '''
@@ -91,7 +99,7 @@ class VBO:
             np.asarray(X, dtype=np.float32),
             np.asarray(Y, dtype=np.float32)
         ))
-        self._sub_vbo_range(0, len(self.vertices), self.vertices)
+        self._upload_now(0, len(self))
 
     def _sub_x_y_data_now(self, index, X, Y):
         '''
@@ -101,7 +109,7 @@ class VBO:
         '''
         self.vertices[index:index + len(X), 0] = X
         self.vertices[index:index + len(X), 1] = Y
-        self._sub_vbo_range(index, len(X), self.vertices)
+        self._upload_now(index, index + len(X))
 
     def _init_gl(self):
         '''
@@ -109,8 +117,7 @@ class VBO:
         bound to GL_ARRAY_BUFFER.
         '''
         self.vbo = GL.glGenBuffers(1)
-        self._sub_vbo_range(0, len(self.init_vertices), self.init_vertices)
-        self.init_vertices = None
+        self._upload_now(0, len(self))
 
     def _free_gl(self):
         '''
@@ -120,10 +127,38 @@ class VBO:
         self.vbo      = None
         self.capacity = 0
 
-    def _sub_vbo_range(self, index, N, vertices):
+    def _mark_dirty(self, lo, hi):
         '''
-        Writes vertices to the VBO starting at index, enlarging the VBO buffer
-        if necessary.  Does nothing once the buffer has been freed.
+        Arranges for the vertices from lo to hi (exclusive) to be uploaded at
+        the next paint, along with any others not yet uploaded.
+        '''
+        if lo >= hi:
+            return
+        with self._lock:
+            if self._dirty is not None:
+                lo = min(lo, self._dirty[0])
+                hi = max(hi, self._dirty[1])
+            self._dirty = (lo, hi)
+            if self._flush_queued:
+                return
+            self._flush_queued = True
+        self.ctx._defer(self._flush)
+
+    def _flush(self):
+        '''
+        Uploads the vertices marked dirty, as they are now.
+        '''
+        with self._lock:
+            self._flush_queued = False
+            dirty, self._dirty = self._dirty, None
+        if dirty is not None:
+            self._upload_now(dirty[0], min(dirty[1], len(self)))
+
+    def _upload_now(self, lo, hi):
+        '''
+        Writes the vertices from lo to hi (exclusive) to the GL buffer,
+        enlarging it first if it can't hold them all.  Does nothing once the
+        buffer has been freed.  The context must be active.
         '''
         if self.vbo is None:
             return
@@ -131,19 +166,20 @@ class VBO:
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
 
         # Enlarge the VBO and copy it all in if necessary.
-        if self.capacity < index + N:
-            self.capacity = ceil_pow2(index + N)
+        n = len(self)
+        if self.capacity < n:
+            self.capacity = ceil_pow2(n)
             GL.glBufferData(GL.GL_ARRAY_BUFFER,
                             4 * self.ncomponents * self.capacity,
                             None, self.gl_type)
-            index = 0
-            N = len(vertices)
+            lo, hi = 0, n
 
         # Sub in the new data.
-        offset = 4 * self.ncomponents * index
-        size   = 4 * self.ncomponents * N
-        GL.glBufferSubData(GL.GL_ARRAY_BUFFER, offset, size,
-                           vertices[index:index + N])
+        if lo < hi:
+            offset = 4 * self.ncomponents * lo
+            size   = 4 * self.ncomponents * (hi - lo)
+            GL.glBufferSubData(GL.GL_ARRAY_BUFFER, offset, size,
+                               self.vertices[lo:hi])
 
     def _attrib_pointer(self, unit, offset=0):
         GL.glVertexAttribPointer(unit, self.ncomponents, GL.GL_FLOAT,
