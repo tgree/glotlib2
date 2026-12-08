@@ -39,6 +39,12 @@ class TestColumnEdges(unittest.TestCase):
         self.check_two_offsets((1.5, 1.25))
 
     @unittest.expectedFailure
+    def test_offsets_in_order(self):
+        # The two offsets in each pixel can come in either order, depending
+        # on the width, but the edges are sorted.
+        self.check_two_offsets((2.5, 0.6))
+
+    @unittest.expectedFailure
     def test_close_offsets(self):
         # However close the two offsets are, a vertex between them covers
         # different pixels than one outside, so they aren't merged.
