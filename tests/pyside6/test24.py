@@ -28,7 +28,9 @@ from glotlib2.sorted_x_series import LOD_THRESHOLD
 # other series as steps, --width sets the line width, --points W draws points
 # W wide at each data point too, --msaa N turns on multisampling, --unsorted
 # adds the series without sorted_x.  --bench runs a
-# fixed set of views, prints frame times for each and quits.  --compare draws
+# fixed set of views, then follows live data for a while, zoomed out and at a
+# day, each frame adding a reading to each series and sliding the view by
+# one; it prints frame times for each and quits.  --compare draws
 # a few views with and without level of detail, prints how many pixels differ
 # and quits; with --compare-dir, it also saves the images there.
 DAY = 86400
@@ -203,6 +205,23 @@ class App(glotlib2.GLContextDelegate):
             span = 60 * ((X1 - X0) / 60) ** (i / 30)
             yield 'zoom out', (lambda span=span:
                                self.set_view(mid - span / 2, mid + span / 2))
+        for name, span in (('full', X1 - X0), ('day', DAY)):
+            for _ in range(30):
+                yield 'follow: %s' % name, (lambda span=span:
+                                            self.follow(span))
+
+    def follow(self, span):
+        '''
+        Adds a reading to each series, as live data would, and shows the
+        last span seconds.
+        '''
+        rng = np.random.default_rng(len(self.paint_times))
+        t   = 0
+        for s in self.series:
+            x, y = s.vertices[-1]
+            t    = x + 1 / self.args.rate
+            s.append_x_y_data([t], [y + rng.normal(scale=0.01)])
+        self.plot.set_x_lim(t - span, t)
 
     def run_bench(self):
         '''
