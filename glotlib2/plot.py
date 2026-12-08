@@ -559,7 +559,10 @@ class Plot(GLObject):
         '''
         self.x_axis.min, self.x_axis.max = l, r
         self.y_axis.min, self.y_axis.max = b, t
+
+        # Either axis may be another plot's x axis.
         self.x_axis._check_grid()
+        self.y_axis._check_grid()
         plots = (self.x_axis.plots | self.y_axis.plots)
         for p in plots:
             p._gen_mvp_from_axes()
@@ -876,8 +879,7 @@ class Plot(GLObject):
         grid.
         '''
         ax = self.x_axis
-        if ax.grid_span is None:
-            ax._new_grid()
+        ax._check_grid()
         dx = ax.grid_span / self.fb_w if self.fb_w else 0
         u  = (ax.min - ax.grid_anchor) / dx if dx else 0
         k  = math.floor(u + 0.5)

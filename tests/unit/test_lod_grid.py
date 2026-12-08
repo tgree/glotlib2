@@ -169,7 +169,6 @@ class TestGrid(GridTest):
         self.assertEqual(plot._x_grid().phi, phi)
         self.assertEqual(plot2._x_grid().phi, phi)
 
-    @unittest.expectedFailure
     def test_axis_shared_with_y(self):
         # An axis can be one plot's y axis and another's x axis, as for a
         # histogram of a time series that pans as the series is dragged up
