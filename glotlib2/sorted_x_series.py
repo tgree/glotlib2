@@ -21,10 +21,9 @@ BUILD_CHUNK = 1 << 17
 # would be drawn.
 LOD_THRESHOLD = 8
 
-# Column edges closer than this, in pixels, are merged.  Plots draw lines a
-# little narrower than asked, since their viewport is inset by a point, which
-# would otherwise split the columns for an even width in two.
-MERGE_OFFSETS = 0.01
+# Column edges closer than this, in pixels, are merged: only those that
+# float rounding split, for lines a whole number of pixels wide.
+MERGE_OFFSETS = 1e-6
 
 
 def _check_x(X):
