@@ -100,7 +100,6 @@ class TestAppend(unittest.TestCase):
 class TestSortedXAppend(unittest.TestCase):
     CLASSES = (SortedXSeries, SortedXStepSeries)
 
-    @unittest.expectedFailure
     def test_tail_uploaded_once(self):
         # With the end of the series in view, appended vertices should be
         # uploaded once, by the paint's deferred work before it draws, not
@@ -124,7 +123,6 @@ class TestSortedXAppend(unittest.TestCase):
                     s._normalize_vbo_range(nv - 100, nv)
                     self.assertEqual(gl.uploaded(), before)
 
-    @unittest.expectedFailure
     def test_unseen_not_uploaded(self):
         # With the start of the series in view, appended vertices should not
         # be uploaded until they are drawn.

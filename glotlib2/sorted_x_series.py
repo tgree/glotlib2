@@ -348,8 +348,8 @@ class SortedXMixin:
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
         _check_x(X)
+        self.vbo_valid = (0, 0)
         super().set_x_y_data(X, Y)
-        self.vbo_valid = (0, len(self.vertices))
 
     def _renormalize_vbo(self):
         # Long series are mostly drawn in part, or through the reduced data,
@@ -360,6 +360,16 @@ class SortedXMixin:
 
     def _vbo_keep_range(self):
         return self.vbo_valid
+
+    def _vbo_changed(self, lo, hi):
+        # The VBO holds one range of vertices normalized.  Changes that
+        # touch it are uploaded at the next paint and join it, so that
+        # vertices appended in view are uploaded once, before drawing.  The
+        # rest are normalized when they are drawn, if ever.
+        vlo, vhi = self.vbo_valid
+        if vlo < vhi and lo <= vhi and vlo <= hi:
+            self.vbo_valid = (min(lo, vlo), max(hi, vhi))
+            super()._vbo_changed(lo, hi)
 
     def _normalize_vbo_range(self, start, stop):
         '''
