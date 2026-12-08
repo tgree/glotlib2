@@ -95,3 +95,47 @@ class TestAppend(unittest.TestCase):
                     s.append_x_y_data([float(x)], [0.5])
                     s.plot.ctx.drain()
                 self.assertLess(gl.uploaded(), 3 * 8 * len(s.vertices))
+
+
+class TestSortedXAppend(unittest.TestCase):
+    CLASSES = (SortedXSeries, SortedXStepSeries)
+
+    @unittest.expectedFailure
+    def test_tail_uploaded_once(self):
+        # With the end of the series in view, appended vertices should be
+        # uploaded once, by the paint's deferred work before it draws, not
+        # again as the series is drawn.
+        for cls in self.CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1000)
+                s.plot.ctx.drain()
+                nv = len(s.vertices)
+                s._normalize_vbo_range(nv - 100, nv)
+                for x in range(1000, 1010):
+                    s.append_x_y_data([float(x)], [0.5])
+                    added = len(s.vertices) - nv
+                    nv    = len(s.vertices)
+
+                    before = gl.uploaded()
+                    s.plot.ctx.drain()
+                    self.assertEqual(gl.uploaded() - before, 8 * added)
+
+                    before = gl.uploaded()
+                    s._normalize_vbo_range(nv - 100, nv)
+                    self.assertEqual(gl.uploaded(), before)
+
+    @unittest.expectedFailure
+    def test_unseen_not_uploaded(self):
+        # With the start of the series in view, appended vertices should not
+        # be uploaded until they are drawn.
+        for cls in self.CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1000)
+                s.plot.ctx.drain()
+                s._normalize_vbo_range(0, 100)
+                before = gl.uploaded()
+                for x in range(1000, 1010):
+                    s.append_x_y_data([float(x)], [0.5])
+                    s.plot.ctx.drain()
+                    s._normalize_vbo_range(0, 100)
+                self.assertEqual(gl.uploaded(), before)
