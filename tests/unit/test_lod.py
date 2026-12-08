@@ -38,7 +38,6 @@ class TestColumnEdges(unittest.TestCase):
         # Other widths change at two offsets in each pixel.
         self.check_two_offsets((1.5, 1.25))
 
-    @unittest.expectedFailure
     def test_offsets_in_order(self):
         # The two offsets in each pixel can come in either order, depending
         # on the width, but the edges are sorted.

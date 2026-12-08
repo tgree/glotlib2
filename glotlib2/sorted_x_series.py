@@ -524,7 +524,7 @@ class SortedXMixin:
         for lines an odd number of pixels wide, at pixel centres for even
         widths, and at both offsets for other widths.
         '''
-        offsets = [(0.5 + wpx / 2) % 1, (0.5 - wpx / 2) % 1]
+        offsets = sorted(((0.5 + wpx / 2) % 1, (0.5 - wpx / 2) % 1))
         gap     = abs(offsets[0] - offsets[1])
         if min(gap, 1 - gap) < MERGE_OFFSETS:
             offsets = offsets[:1]
