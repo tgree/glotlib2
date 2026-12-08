@@ -6,7 +6,7 @@ from glotlib2.series import Series
 from glotlib2.step_series import StepSeries
 from glotlib2.sorted_x_series import SortedXSeries, SortedXStepSeries
 
-from .fakes import FakePlot
+from .fakes import FakePlot, fake_gl
 
 
 CLASSES = (Series, StepSeries, SortedXSeries, SortedXStepSeries)
@@ -47,3 +47,22 @@ class TestAppend(unittest.TestCase):
                     if not np.shares_memory(V, s.vertices):
                         moves += 1
                 self.assertLessEqual(moves, 12)
+
+    @unittest.expectedFailure
+    def test_queues_one_upload(self):
+        # While no paint does the deferred work, as when the window is
+        # hidden, appends should leave one upload waiting for each buffer,
+        # holding no copy of the data.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl():
+                s = make_series(cls, 1000)
+                s.plot.ctx.drain()
+                for x in range(1000, 1100):
+                    s.append_x_y_data([float(x)], [0.5])
+
+                deferred = s.plot.ctx.deferred
+                owners   = [getattr(f, '__self__', f) for f, _, _ in deferred]
+                self.assertEqual(len(owners), len(set(map(id, owners))))
+                for _, args, kwargs in deferred:
+                    for a in list(args) + list(kwargs.values()):
+                        self.assertNotIsInstance(a, np.ndarray)
