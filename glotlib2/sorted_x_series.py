@@ -5,7 +5,7 @@ import numpy as np
 from OpenGL import GL
 
 from . import vbo
-from .series import Series
+from .series import Series, _check_index
 from .step_series import StepSeries
 
 
@@ -329,6 +329,7 @@ class SortedXMixin:
         super().set_x_data(X)
 
     def sub_x_y_data(self, index, X, Y):
+        _check_index(index, self.npoints())
         X = np.asarray(X, dtype=np.float64)
         if len(X):
             _check_x(X)

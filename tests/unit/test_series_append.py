@@ -19,7 +19,6 @@ def make_series(cls, n):
 
 
 class TestSubIndex(unittest.TestCase):
-    @unittest.expectedFailure
     def test_index_outside(self):
         # A point index must be from 0 (the start) to npoints() (append).
         for cls in CLASSES:

@@ -31,6 +31,14 @@ def _affine_4x4(T):
     return A
 
 
+def _check_index(index, n):
+    '''
+    Raises ValueError unless index is from 0 to n, where n means the end.
+    '''
+    if not 0 <= index <= n:
+        raise ValueError('Index %d is outside 0 to %d' % (index, n))
+
+
 class Series:
     '''
     Hardware representation of a data series.  This encodes the vertices into
@@ -329,6 +337,12 @@ class Series:
         return len(self.vertices)
 
     def sub_x_y_data(self, index, X, Y):
+        '''
+        Replaces the vertices from index on with X and Y, extending the
+        series if they go past the end.  The index must be from 0 to
+        len(vertices); ValueError is raised otherwise.
+        '''
+        _check_index(index, len(self.vertices))
         if len(X) == 0:
             return
 

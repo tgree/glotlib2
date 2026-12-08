@@ -64,8 +64,9 @@ class StepSeries(series.Series):
         '''
         Substitutes data points starting at the point index, extending the
         series if they go past the end.  Unlike Series.sub_x_y_data(), index
-        counts data points, not vertices.
+        counts data points, not vertices: from 0 to npoints().
         '''
+        series._check_index(index, self.npoints())
         if len(X) == 0:
             return
 
