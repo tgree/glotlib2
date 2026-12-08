@@ -9,6 +9,12 @@ import numpy as np
 # float rounding split, for lines a whole number of pixels wide.
 MERGE_OFFSETS = 1e-6
 
+# Up to this many cells, holding up to this many vertices in all, are
+# reduced from the vertices themselves rather than through the min/max
+# pyramid, whose queries cost about 0.1 ms however small.
+SMALL_CELLS    = 4
+SMALL_VERTICES = 1 << 16
+
 
 def _bisect_left(X, targets, lo, hi):
     '''
@@ -30,6 +36,22 @@ def _bisect_left(X, targets, lo, hi):
         go = X[np.where(active, M, lo)] < targets
         L  = np.where(active & go, M + 1, L)
         H  = np.where(active & ~go, M, H)
+
+
+def _min_max_small(Y, starts, stops):
+    '''
+    Returns arrays (mini, maxi) of the indices of the smallest and largest
+    finite Y between each of starts and stops (exclusive), from Y itself,
+    as MinMaxPyramid.query() does: where there is none, both are the start.
+    '''
+    mini = np.empty(len(starts), dtype=np.int64)
+    maxi = np.empty(len(starts), dtype=np.int64)
+    for j, (s, e) in enumerate(zip(starts, stops)):
+        V   = Y[s:e]
+        nan = np.isnan(V)
+        mini[j] = s + np.where(nan, np.inf, V).argmin()
+        maxi[j] = s + np.where(nan, -np.inf, V).argmax()
+    return mini, maxi
 
 
 def edge_offsets(wpx):
@@ -237,7 +259,10 @@ class M4Cells:
         s    = starts[full]
         e    = stops[full]
         if len(s):
-            _, mini, _, maxi = pyramid.query(Y, s, e)
+            if len(s) <= SMALL_CELLS and (e - s).sum() <= SMALL_VERTICES:
+                mini, maxi = _min_max_small(Y, s, e)
+            else:
+                _, mini, _, maxi = pyramid.query(Y, s, e)
             rows = np.column_stack((s, mini, maxi, e - 1))
             rows.sort(axis=1)
             m4[full] = rows

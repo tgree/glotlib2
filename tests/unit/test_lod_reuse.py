@@ -96,7 +96,6 @@ class TestReuse(ReuseTest):
         self.assertTrue(self.update(s))
         self.assertEqual(q.take(), 0)
 
-    @unittest.expectedFailure
     def test_follow(self):
         # Following zoomed out, each frame appends a point and slides the
         # view by a fraction of a pixel.  The cell it lands in is small
