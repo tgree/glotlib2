@@ -107,38 +107,123 @@ class CellGrid:
 class M4Cells:
     '''
     The M4 reduction of a series in a range of cells of a CellGrid: for
-    each cell, the first, last, smallest and largest vertex in it.
+    each cell, the first, last, smallest and largest vertex in it.  The
+    cells are kept from one update() to the next, so that only those that
+    come into the range, or that hold vertices that changed, are reduced
+    again.
     '''
     def __init__(self):
         self.grid   = None
         self.c_lo   = 0
         self.c_hi   = 0
+        self.N      = 0
+        self.edges  = np.zeros(1)
         self.bounds = np.zeros(1, dtype=np.int64)
         self.m4     = np.zeros((0, 4), dtype=np.int64)
 
     def clear(self):
         '''
-        Forgets the cells, so that the next update() computes them all.
+        Forgets the cells, so that the next update() reduces them all.
         '''
         self.grid = None
 
-    def update(self, X, Y, pyramid, grid, c_lo, c_hi):
+    def update(self, X, Y, pyramid, grid, c_lo, c_hi, dirty):
         '''
         Reduces the vertices with X and Y, a sorted-X series' whole vertex
         arrays, in cells c_lo up to c_hi of grid, and returns the indices
         of the vertices to draw lines through, in order: the vertices of
         each cell's reduction, plus the vertices just before and after the
         cells, if any, so that lines reach out of them.  pyramid is the
-        series' MinMaxPyramid.
+        series' MinMaxPyramid.  dirty is None, or the (lo, hi) range of
+        vertices that may have changed, or been added at the end, since the
+        last update.
         '''
-        self.grid   = grid
+        N = len(X)
+        if (grid != self.grid or c_hi <= self.c_lo or c_lo >= self.c_hi or
+                (dirty is None and N != self.N)):
+            self.grid   = grid
+            self.c_lo   = c_lo
+            self.c_hi   = c_hi
+            self.edges  = grid.edges(np.arange(c_lo, c_hi + 1,
+                                               dtype=np.int64))
+            self.bounds = _bisect_left(X, self.edges, 0, N)
+            self.m4     = self._reduce(Y, pyramid, self.bounds[:-1],
+                                       self.bounds[1:])
+        else:
+            if dirty is not None:
+                self._apply_changes(X, Y, pyramid, *dirty)
+            if (c_lo, c_hi) != (self.c_lo, self.c_hi):
+                self._move(X, Y, pyramid, c_lo, c_hi)
+        self.N = N
+        return self.indices(N)
+
+    def _apply_changes(self, X, Y, pyramid, lo, hi):
+        '''
+        Reduces again the cells that hold vertices lo up to hi, which have
+        changed or been added at the end, or that they moved in or out of.
+        '''
+        # X stays sorted, so the vertices that changed can only have moved
+        # between the vertices on either side of them, and only the edges
+        # there can have moved between vertices.
+        N  = len(X)
+        xa = X[lo - 1] if lo > 0 else -np.inf
+        xb = X[hi] if hi < N else np.inf
+        E  = self.edges
+        B  = self.bounds
+        e0 = np.searchsorted(E, xa, side='right')
+        e1 = np.searchsorted(E, xb, side='right')
+        if e0 < e1:
+            B[e0:e1] = _bisect_left(X, E[e0:e1], lo, hi)
+
+        # The cells next to those edges, and those holding the vertices.
+        ncells = len(self.m4)
+        r0 = [max(e0 - 1, 0)] if e0 < e1 else []
+        r1 = [min(e1, ncells)] if e0 < e1 else []
+        i0 = np.searchsorted(B[1:], lo, side='right')
+        i1 = np.searchsorted(B[:-1], hi, side='left')
+        if i0 < i1:
+            r0.append(i0)
+            r1.append(i1)
+        if r0:
+            r0 = min(r0)
+            r1 = max(r1)
+            self.m4[r0:r1] = self._reduce(Y, pyramid, B[r0:r1],
+                                          B[r0 + 1:r1 + 1])
+
+    def _move(self, X, Y, pyramid, c_lo, c_hi):
+        '''
+        Moves the range of cells to c_lo up to c_hi, which overlaps the
+        range held, dropping the cells that leave it and reducing those
+        that come into it.
+        '''
+        N      = len(X)
+        k0     = max(c_lo, self.c_lo) - self.c_lo
+        k1     = min(c_hi, self.c_hi) - self.c_lo
+        edges  = [self.edges[k0:k1 + 1]]
+        bounds = [self.bounds[k0:k1 + 1]]
+        m4     = [self.m4[k0:k1]]
+
+        if c_lo < self.c_lo:
+            E = self.grid.edges(np.arange(c_lo, self.c_lo, dtype=np.int64))
+            B = _bisect_left(X, E, 0, bounds[0][0])
+            edges.insert(0, E)
+            bounds.insert(0, B)
+            m4.insert(0, self._reduce(Y, pyramid, B,
+                                      np.append(B[1:], bounds[1][0])))
+        if c_hi > self.c_hi:
+            E = self.grid.edges(np.arange(self.c_hi + 1, c_hi + 1,
+                                          dtype=np.int64))
+            B = _bisect_left(X, E, bounds[-1][-1], N)
+            m4.append(self._reduce(Y, pyramid,
+                                   np.insert(B[:-1], 0, bounds[-1][-1]), B))
+            edges.append(E)
+            bounds.append(B)
+
         self.c_lo   = c_lo
         self.c_hi   = c_hi
-        E           = grid.edges(np.arange(c_lo, c_hi + 1, dtype=np.int64))
-        self.bounds = _bisect_left(X, E, 0, len(X))
-        self.m4     = self._reduce(Y, pyramid, self.bounds[:-1],
-                                   self.bounds[1:])
-        return self.indices(len(X))
+        self.edges  = np.concatenate(edges)
+        self.bounds = np.concatenate(bounds)
+        self.m4     = np.concatenate(m4)
 
     @staticmethod
     def _reduce(Y, pyramid, starts, stops):

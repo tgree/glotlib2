@@ -294,6 +294,7 @@ class SortedXMixin:
         self.lod_line_vao   = None
         self.lod_key        = None
         self.cells          = M4Cells()
+        self.cells_dirty    = None
         self.data_version   = 0
         self.norm_version   = 0
         self.vbo_valid      = (0, 0)
@@ -343,6 +344,11 @@ class SortedXMixin:
     def _vertices_changed(self, start, stop):
         self.pyramid.update(self.vertices[:, 1], start, stop)
         self.data_version += 1
+        if self.cells_dirty is not None:
+            lo, hi = self.cells_dirty
+            start  = min(start, lo)
+            stop   = max(stop, hi)
+        self.cells_dirty = (start, stop)
 
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
@@ -519,6 +525,8 @@ class SortedXMixin:
         if (not self.width or not self._keeps_axes_apart() or
                 b - a <= self.lod_threshold * ncols or not g.dx > 0):
             self._normalize_vbo_range(first, first + n)
+            self.cells.clear()
+            self.cells_dirty = None
             return False
         if self.point_width:
             self._normalize_vbo_range(first, first + n)
@@ -534,7 +542,8 @@ class SortedXMixin:
             v_lo, v_hi = -g.k - ncols - margin, -g.k + margin
         c_lo, c_hi = grid.cell_range(v_lo, v_hi)
         I = self.cells.update(X, self.vertices[:, 1], self.pyramid, grid,
-                              c_lo, c_hi)
+                              c_lo, c_hi, self.cells_dirty)
+        self.cells_dirty = None
 
         key = (I.tobytes(), self.data_version, self.norm_version)
         if key != self.lod_key:

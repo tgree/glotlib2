@@ -57,7 +57,6 @@ class ReuseTest(unittest.TestCase):
 
 
 class TestReuse(ReuseTest):
-    @unittest.expectedFailure
     def test_slide_within_pixel(self):
         # Sliding by less than a pixel of the grid changes no cell.
         plot = self.win.add_plot()
@@ -68,7 +67,6 @@ class TestReuse(ReuseTest):
             self.assertTrue(self.update(s))
             self.assertEqual(q.take(), 0)
 
-    @unittest.expectedFailure
     def test_slide_by_pixels(self):
         # Sliding by whole pixels only reduces the cells that come into
         # view: one per pixel for a line a pixel wide, two for 1.5.
@@ -84,7 +82,6 @@ class TestReuse(ReuseTest):
                     self.assertTrue(self.update(s))
                     self.assertLessEqual(q.take(), per_px * max(px, 0))
 
-    @unittest.expectedFailure
     def test_kept(self):
         # Changes off screen, and those to y alone, reduce nothing again.
         plot = self.win.add_plot()
