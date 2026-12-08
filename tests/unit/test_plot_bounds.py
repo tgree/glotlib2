@@ -43,7 +43,6 @@ def paint(plot):
 
 
 class TestPlotBounds(unittest.TestCase):
-    @unittest.expectedFailure
     def test_viewport_is_plot_rectangle(self):
         # Data is drawn over the whole plot rectangle, which the mouse and
         # tick conversions use, so that a data point is drawn where
@@ -66,7 +65,6 @@ class TestPlotBounds(unittest.TestCase):
                 self.assertAlmostEqual((x1 - x0) * r, draws[0][1][2])
                 self.assertAlmostEqual((y1 - y0) * r, draws[0][1][3])
 
-    @unittest.expectedFailure
     def test_border_over_data(self):
         # The border is drawn last, over the data, which reaches under it.
         win  = FakeWindow(800, 600, 2)

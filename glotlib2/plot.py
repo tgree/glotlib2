@@ -183,11 +183,12 @@ class Plot(GLObject):
         self.w = None
         self.h = None
 
-        # The framebuffer coordinates of our plot.  These are inset by exactly
-        # one pixel compared to the screen coordinates and then scaled by the
-        # framebuffer-to-screen ratio.  These coordinates are used exclusively
-        # to set the GL viewport to the plot rectangle before drawing any data
-        # points.
+        # The framebuffer coordinates of our plot: the same rectangle, scaled
+        # by the framebuffer-to-screen ratio and rounded to whole pixels.
+        # The GL viewport is set to it to draw the data, which then lands
+        # where the conversions above put it.  The border is drawn over the
+        # data, along the left and bottom edges inside the rectangle and the
+        # right and top edges just outside it.
         self.fb_x = None
         self.fb_y = None
         self.fb_w = None
@@ -354,16 +355,12 @@ class Plot(GLObject):
         vs = miter_lines.vertices_from_poly_points(ps)
         self.border_lines._update(vs)
 
-        x += 0.5
-        y += 0.5
-        w -= 1
-        h -= 1
         r_w = self.ctx.fb_w / self.ctx.ctx_w if self.ctx.ctx_w else 0
         r_h = self.ctx.fb_h / self.ctx.ctx_h if self.ctx.ctx_h else 0
-        self.fb_x  = round(x * r_w)
-        self.fb_y  = round(y * r_h)
-        self.fb_w  = round(w * r_w)
-        self.fb_h  = round(h * r_h)
+        self.fb_x  = round(self.x * r_w)
+        self.fb_y  = round(self.y * r_h)
+        self.fb_w  = round((self.x + self.w) * r_w) - self.fb_x
+        self.fb_h  = round((self.y + self.h) * r_h) - self.fb_y
 
     def _renormalize(self, l, r, b, t):
         '''
@@ -819,16 +816,14 @@ class Plot(GLObject):
             self._tree_init_new_gl_children()
 
     def _paint_gl(self):
-        GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)
+        GL.glViewport(self.fb_x, self.fb_y, self.fb_w, self.fb_h)
+        for ga in self.graph_artists:
+            ga.draw(0, self.mvp32, (self.w, self.h))
 
+        # The border goes over the data, which reaches under it.
+        GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)
         self.border_lines.bind(0)
         self.border_lines.use_program(self.ctx, self.border_width, 0,
                                       self.ctx.mvp, (0, 0, 0, 1),
                                       (self.ctx.ctx_w, self.ctx.ctx_h))
         self.border_lines.draw()
-
-        GL.glViewport(self.fb_x, self.fb_y, self.fb_w, self.fb_h)
-        for ga in self.graph_artists:
-            ga.draw(0, self.mvp32, (self.w, self.h))
-
-        GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)
