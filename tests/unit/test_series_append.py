@@ -5,7 +5,8 @@ import numpy as np
 
 from glotlib2.series import Series
 from glotlib2.step_series import StepSeries
-from glotlib2.sorted_x_series import SortedXSeries, SortedXStepSeries
+from glotlib2.sorted_x_series import (SortedXMixin, SortedXSeries,
+                                      SortedXStepSeries)
 
 from .fakes import FakePlot, fake_gl
 
@@ -17,6 +18,24 @@ def make_series(cls, n):
     X = np.arange(n, dtype=np.float64)
     return cls(FakePlot(), np.column_stack((X, np.sin(X))),
                color=(0, 0, 0, 1))
+
+
+def paint(s):
+    '''
+    Does the deferred work, as a paint would, and draws the end of the
+    series if it is sorted-X, which uploads what it draws.
+    '''
+    s.plot.ctx.drain()
+    if isinstance(s, SortedXMixin):
+        nv = len(s.vertices)
+        s._normalize_vbo_range(max(nv - 10, 0), nv)
+
+
+def points(s):
+    '''
+    Returns the vertices of the series' data points, as a view.
+    '''
+    return s.vertices[::2] if isinstance(s, StepSeries) else s.vertices
 
 
 class TestSubIndex(unittest.TestCase):
@@ -137,3 +156,31 @@ class TestSortedXAppend(unittest.TestCase):
                     s.plot.ctx.drain()
                     s._normalize_vbo_range(0, 100)
                 self.assertEqual(gl.uploaded(), before)
+
+
+class TestReload(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_thin_and_regrow(self):
+        # Thinning a series by reloading half its points, from its own
+        # vertices, and appending back up to the same length should reuse
+        # the arrays and the GL buffer it already has.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1000)
+                s.append_x_y_data([1000.0], [0.5])
+                paint(s)
+                V      = s.vertices
+                allocs = len(gl.allocs)
+                for _ in range(3):
+                    P = points(s)[::2]
+                    expected = P.copy()
+                    s.set_x_y_data(P[:, 0], P[:, 1])
+                    np.testing.assert_array_equal(points(s), expected)
+                    paint(s)
+                    x = points(s)[-1, 0]
+                    while s.npoints() < 1001:
+                        x += 1
+                        s.append_x_y_data([x], [0.5])
+                        paint(s)
+                    self.assertTrue(np.shares_memory(V, s.vertices))
+                self.assertEqual(len(gl.allocs), allocs)
