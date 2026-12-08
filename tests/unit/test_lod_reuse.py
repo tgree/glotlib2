@@ -30,8 +30,9 @@ class QueryCounter:
 
 class ReuseTest(unittest.TestCase):
     def setUp(self):
-        self.gl  = self.enterContext(fake_gl())
-        self.win = FakeWindow(800, 600, 2)
+        self.gl       = self.enterContext(fake_gl())
+        self.win      = FakeWindow(800, 600, 2)
+        self.nuploads = 0
 
     def add_series(self, plot, n=100000, steps=False, width=1, seed=1):
         '''
@@ -113,6 +114,40 @@ class TestReuse(ReuseTest):
                                     x)
                     self.assertTrue(self.update(s))
                     self.assertEqual(q.take(), 0)
+
+    def lod_bytes(self, s):
+        '''
+        Returns the bytes uploaded to the series' reduced data since the
+        last call.
+        '''
+        uploads = self.gl.uploads[self.nuploads:]
+        self.nuploads = len(self.gl.uploads)
+        return sum(size for name, _, size in uploads
+                   if name == s.lod_vbo.vbo)
+
+    @unittest.expectedFailure
+    def test_follow_uploads(self):
+        # Following zoomed out uploads only the reduced vertices of the
+        # last cell, and a slide by whole pixels only those of the cells
+        # that come into view.
+        plot = self.win.add_plot()
+        s    = self.add_series(plot)
+        rng  = np.random.default_rng(1)
+        self.lod_bytes(s)
+        for _ in range(50):
+            x = s._point_x()[-1] + 0.25
+            s.append_x_y_data([x], [rng.normal()])
+            plot._set_x_lim(x - (plot.x_axis.max - plot.x_axis.min), x)
+            self.assertTrue(self.update(s))
+            self.assertLessEqual(self.lod_bytes(s), 64)
+
+        slide(plot, -500)
+        self.update(s)
+        self.lod_bytes(s)
+        for px in (1, 1, 3):
+            slide(plot, px)
+            self.assertTrue(self.update(s))
+            self.assertLessEqual(self.lod_bytes(s), 4 * 8 * px + 64)
 
     def test_rebuilds(self):
         # The cells are reduced afresh after a zoom, a new width, a reload,
