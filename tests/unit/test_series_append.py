@@ -1,3 +1,4 @@
+import tracemalloc
 import unittest
 
 import numpy as np
@@ -65,3 +66,33 @@ class TestAppend(unittest.TestCase):
                 for _, args, kwargs in deferred:
                     for a in list(args) + list(kwargs.values()):
                         self.assertNotIsInstance(a, np.ndarray)
+
+    @unittest.expectedFailure
+    def test_allocates_little(self):
+        # An append that fits in the room to spare, and the paint after it,
+        # should allocate memory for the new points, not for the series.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl():
+                s = make_series(cls, 100000)
+                s.append_x_y_data([100000.0], [0.5])
+                s.plot.ctx.drain()
+
+                tracemalloc.start()
+                s.append_x_y_data([100001.0], [0.5])
+                s.plot.ctx.drain()
+                peak = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+                self.assertLess(peak, 64 * 1024)
+
+    def test_uploads_little(self):
+        # Each paint after an append should upload the new vertices, or the
+        # whole series when its GL buffer grows, twice as big: in all, less
+        # than three times the series.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1)
+                s.plot.ctx.drain()
+                for x in range(1, 2000):
+                    s.append_x_y_data([float(x)], [0.5])
+                    s.plot.ctx.drain()
+                self.assertLess(gl.uploaded(), 3 * 8 * len(s.vertices))
