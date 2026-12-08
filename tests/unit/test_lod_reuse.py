@@ -54,7 +54,11 @@ class ReuseTest(unittest.TestCase):
         returns whether it draws through the reduction.
         '''
         self.win.drain()
-        return s._update_view()
+        reduced = s._update_view()
+
+        # The first vertex to draw goes to ctypes, which takes only ints.
+        self.assertIs(type(s.lines_to_draw[2]), int)
+        return reduced
 
 
 class TestReuse(ReuseTest):
@@ -125,7 +129,6 @@ class TestReuse(ReuseTest):
         return sum(size for name, _, size in uploads
                    if name == s.lod_vbo.vbo)
 
-    @unittest.expectedFailure
     def test_follow_uploads(self):
         # Following zoomed out uploads only the reduced vertices of the
         # last cell, and a slide by whole pixels only those of the cells

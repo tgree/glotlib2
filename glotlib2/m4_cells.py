@@ -280,3 +280,84 @@ class M4Cells:
         before = [a - 1] if a > 0 else []
         after  = [b] if b < N else []
         return np.concatenate((before, F[keep], after)).astype(np.int64)
+
+
+def _first_difference(A, B):
+    '''
+    Returns the first index at which the equal-length arrays A and B differ,
+    or their length.
+    '''
+    diff = np.flatnonzero(A != B)
+    return diff[0] if len(diff) else len(A)
+
+
+class Layout:
+    '''
+    Where the vertices to draw lines through, a sorted list of vertex
+    indices, sit in a buffer of cap slots: from slot base on.  Each frame's
+    list mostly repeats the last one, minus some at the start and with
+    changes at the end, so place() keeps them in the slots they are in,
+    leaving room at both ends, and says which to write.
+    '''
+    def __init__(self):
+        self.I    = None
+        self.base = 0
+        self.cap  = 0
+
+    def clear(self):
+        '''
+        Forgets what the slots hold, so that the next place() writes all.
+        '''
+        self.I = None
+
+    def place(self, I, changed):
+        '''
+        Places the indices I, and returns the (lo, hi) ranges of them, as
+        positions in I, whose vertices must be written to the slots from
+        base + lo to base + hi.  changed is None or the (lo, hi) range of
+        vertices that changed since the last place().  cap may grow, in
+        which case every vertex is written.
+        '''
+        old    = self.I
+        n      = len(I)
+        pieces = None
+        base   = self.base
+        if old is not None and len(old) and n:
+            if I[0] >= old[0]:
+                # Some vertices left at the start.
+                j = np.searchsorted(old, I[0])
+                if (j < len(old) and old[j] == I[0] and
+                        self.base + j + n <= self.cap):
+                    m      = min(n, len(old) - j)
+                    q      = _first_difference(old[j:j + m], I[:m])
+                    pieces = [(q, n)]
+                    base   = self.base + j
+            else:
+                # Some vertices came in at the start.
+                i = np.searchsorted(I, old[0])
+                if (i < n and I[i] == old[0] and i <= self.base and
+                        self.base - i + n <= self.cap):
+                    m      = min(n - i, len(old))
+                    q      = i + _first_difference(old[:m], I[i:i + m])
+                    pieces = [(0, i), (q, n)]
+                    base   = self.base - i
+        if pieces is None:
+            # Start afresh in the middle, with as much room on either side.
+            if self.cap < 2 * n:
+                self.cap = 1 << max(2 * n - 1, 1).bit_length()
+            base   = (self.cap - n) // 2
+            pieces = [(0, n)]
+        elif changed is not None:
+            p0 = np.searchsorted(I, changed[0])
+            p1 = np.searchsorted(I, changed[1])
+            pieces.append((p0, p1))
+
+        self.I    = I
+        self.base = int(base)
+        merged    = []
+        for lo, hi in sorted(p for p in pieces if p[0] < p[1]):
+            if merged and lo <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
+            else:
+                merged.append((lo, hi))
+        return merged

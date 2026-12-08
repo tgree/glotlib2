@@ -5,7 +5,7 @@ import numpy as np
 from OpenGL import GL
 
 from . import vbo
-from .m4_cells import CellGrid, M4Cells
+from .m4_cells import CellGrid, Layout, M4Cells
 from .series import Series, _check_index
 from .step_series import StepSeries
 
@@ -292,7 +292,8 @@ class SortedXMixin:
         self.lod_threshold  = LOD_THRESHOLD
         self.lod_vbo        = vbo.VBO(plot.ctx, np.empty((0, 2)))
         self.lod_line_vao   = None
-        self.lod_key        = None
+        self.lod_layout     = Layout()
+        self.lod_norm       = None
         self.cells          = M4Cells()
         self.cells_dirty    = None
         self.data_version   = 0
@@ -355,6 +356,7 @@ class SortedXMixin:
         _check_x(X)
         self.vbo_valid = (0, 0)
         self.cells.clear()
+        self.lod_layout.clear()
         super().set_x_y_data(X, Y)
 
     def _renormalize_vbo(self):
@@ -527,6 +529,7 @@ class SortedXMixin:
             self._normalize_vbo_range(first, first + n)
             self.cells.clear()
             self.cells_dirty = None
+            self.lod_layout.clear()
             return False
         if self.point_width:
             self._normalize_vbo_range(first, first + n)
@@ -541,18 +544,28 @@ class SortedXMixin:
         else:
             v_lo, v_hi = -g.k - ncols - margin, -g.k + margin
         c_lo, c_hi = grid.cell_range(v_lo, v_hi)
+        changed = self.cells_dirty
         I = self.cells.update(X, self.vertices[:, 1], self.pyramid, grid,
-                              c_lo, c_hi, self.cells_dirty)
+                              c_lo, c_hi, changed)
         self.cells_dirty = None
 
-        key = (I.tobytes(), self.data_version, self.norm_version)
-        if key != self.lod_key:
-            V = self.vertices[I]
-            self.lod_vbo._set_x_y_data_now(*self._normalize(V[:, 0],
-                                                            V[:, 1]))
-            self.lod_key = key
-        self.lines_to_draw = (self.lod_line_vao, self.lod_vbo, 0,
-                              len(self.lod_vbo))
+        # Upload only the reduced vertices that changed, or moved to other
+        # slots; renormalizing changes them all.
+        layout = self.lod_layout
+        if self.lod_norm != self.norm_version:
+            self.lod_norm = self.norm_version
+            layout.clear()
+        pieces = layout.place(I, changed)
+        lv     = self.lod_vbo
+        if len(lv.vertices) != layout.cap:
+            lv.vertices = np.empty((layout.cap, 2), dtype=np.float32)
+        base = layout.base
+        for p0, p1 in pieces:
+            V = self.vertices[I[p0:p1]]
+            D = lv.vertices[base + p0:base + p1]
+            D[:, 0], D[:, 1] = self._normalize(V[:, 0], V[:, 1])
+            lv._upload_now(base + p0, base + p1)
+        self.lines_to_draw = (self.lod_line_vao, lv, base, len(I))
         return True
 
     def _line_vertices(self):
