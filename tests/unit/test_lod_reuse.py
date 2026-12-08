@@ -96,6 +96,25 @@ class TestReuse(ReuseTest):
         self.assertTrue(self.update(s))
         self.assertEqual(q.take(), 0)
 
+    @unittest.expectedFailure
+    def test_follow(self):
+        # Following zoomed out, each frame appends a point and slides the
+        # view by a fraction of a pixel.  The cell it lands in is small
+        # enough to reduce from the vertices themselves.
+        for steps in (False, True):
+            with self.subTest(steps=steps):
+                plot = self.win.add_plot()
+                s    = self.add_series(plot, steps=steps)
+                q    = QueryCounter(s)
+                rng  = np.random.default_rng(1)
+                for _ in range(50):
+                    x = s._point_x()[-1] + 0.25
+                    s.append_x_y_data([x], [rng.normal()])
+                    plot._set_x_lim(x - (plot.x_axis.max - plot.x_axis.min),
+                                    x)
+                    self.assertTrue(self.update(s))
+                    self.assertEqual(q.take(), 0)
+
     def test_rebuilds(self):
         # The cells are reduced afresh after a zoom, a new width, a reload,
         # or a change across the view.
