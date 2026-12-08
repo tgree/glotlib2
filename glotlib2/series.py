@@ -55,13 +55,19 @@ class Series:
     drawn with, until it moves the series so far from its base that float32
     loses precision; then the series renormalizes its data to the new
     transform.
+
+    The vertices are kept in an array with room to spare, which doubles in
+    size when appends fill it, so that appending takes the same time however
+    long the series is.  Change the data from the GUI thread.
     '''
     MIN_LEN = None
 
     def __init__(self, plot, vertices, color=None, width=1,
                  point_width=None, visible=True):
         self.plot        = plot
-        self.vertices    = vertices
+        self._vbuf       = None
+        self._vertices   = None
+        self._set_vertices(vertices)
         self.color       = color
         self.width       = width
         self.point_width = point_width
@@ -139,6 +145,37 @@ class Series:
         self.point_vao = None
         self.vert_vbo._free_gl()
         self.geom_vbo._free_gl()
+
+    @property
+    def vertices(self):
+        '''
+        The series' vertices in data coordinates, an (N, 2) float64 array.
+        It is a view of the array they are kept in, which a later change to
+        the data may write over or replace, so copy it to keep it; change
+        the data through the setters only.
+        '''
+        return self._vertices
+
+    def _set_vertices(self, V):
+        '''
+        Replaces the vertices with a copy of V, in an array with no room to
+        spare.
+        '''
+        self._vbuf     = np.array(V, dtype=np.float64).reshape(-1, 2)
+        self._vertices = self._vbuf
+
+    def _resize(self, n):
+        '''
+        Makes the series n vertices long, keeping the first ones.  When it
+        grows, the new vertices are not set.  The vertices move to a new
+        array, twice as big as needed, only if n doesn't fit.
+        '''
+        if n > len(self._vbuf):
+            m          = min(n, len(self._vertices))
+            buf        = np.empty((vbo.ceil_pow2(n), 2))
+            buf[:m]    = self._vertices[:m]
+            self._vbuf = buf
+        self._vertices = self._vbuf[:n]
 
     def show(self):
         self.visible = True
@@ -319,7 +356,7 @@ class Series:
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
         Y = np.asarray(Y, dtype=np.float64)
-        self.vertices = np.column_stack((X, Y))
+        self._set_vertices(np.column_stack((X, Y)))
         self._vertices_changed(0, len(self.vertices))
         X, Y = self._normalize(X, Y)
         self.vert_vbo.set_x_y_data(X, Y)
@@ -346,15 +383,16 @@ class Series:
         if len(X) == 0:
             return
 
-        X = np.asarray(X, dtype=np.float64)
-        Y = np.asarray(Y, dtype=np.float64)
-        sub_data = np.column_stack((X, Y))
-        self.vertices = np.concatenate((
-            self.vertices[:index],
-            sub_data,
-            self.vertices[index + len(X):]
-        ))
-        self._vertices_changed(index, index + len(X))
+        X   = np.asarray(X, dtype=np.float64)
+        Y   = np.asarray(Y, dtype=np.float64)
+        if len(X) != len(Y):
+            raise ValueError('X and Y must have the same length')
+        end = index + len(X)
+        if end > len(self.vertices):
+            self._resize(end)
+        self._vertices[index:end, 0] = X
+        self._vertices[index:end, 1] = Y
+        self._vertices_changed(index, end)
 
         X, Y = self._normalize(X, Y)
         self.vert_vbo.sub_x_y_data(index, X, Y)

@@ -33,7 +33,6 @@ class TestSubIndex(unittest.TestCase):
 
 
 class TestAppend(unittest.TestCase):
-    @unittest.expectedFailure
     def test_reuses_vertices(self):
         # Appending a point at a time should move the vertices to a new
         # array only when they fill the one they are in, each time twice
