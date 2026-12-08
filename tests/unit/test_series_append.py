@@ -183,3 +183,47 @@ class TestReload(unittest.TestCase):
                         paint(s)
                     self.assertTrue(np.shares_memory(V, s.vertices))
                 self.assertEqual(len(gl.allocs), allocs)
+
+    @unittest.expectedFailure
+    def test_reserve(self):
+        # A series given room for N points should never move its data, nor
+        # its GL buffer or pyramid, while it holds no more, and then only
+        # have exactly that much room.
+        N = 1000
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s  = make_series(cls, 10)
+                nv = 2 * N - 1 if isinstance(s, StepSeries) else N
+                s.reserve(N)    # pylint: disable=no-member
+                paint(s)
+                self.assertEqual(len(s._vbuf), nv)
+                V = s.vertices
+                if isinstance(s, SortedXMixin):
+                    level = s.pyramid.levels[0]
+                    minv  = level.minv
+
+                for _ in range(3):
+                    x = points(s)[-1, 0]
+                    while s.npoints() < N:
+                        x += 1
+                        s.append_x_y_data([x], [0.5])
+                        paint(s)
+                    P = points(s)[::8]
+                    s.set_x_y_data(P[:, 0], P[:, 1])
+                    paint(s)
+                    self.assertTrue(np.shares_memory(V, s.vertices))
+
+                allocs = [a for a in gl.allocs if a[0] == s.vert_vbo.vbo]
+                self.assertEqual(allocs, [(s.vert_vbo.vbo, 8 * nv)])
+                if isinstance(s, SortedXMixin):
+                    self.assertIs(s.pyramid.levels[0], level)
+                    self.assertIs(level.minv, minv)
+                    self.assertEqual(len(minv), nv >> 3)
+
+                # Past N, the series grows as usual.
+                x = points(s)[-1, 0]
+                while s.npoints() <= N:
+                    x += 1
+                    s.append_x_y_data([x], [0.5])
+                    paint(s)
+                self.assertEqual(points(s)[-1, 0], x)
