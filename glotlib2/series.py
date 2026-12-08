@@ -359,9 +359,21 @@ class Series:
         self._vbo_changed(0, len(self.vertices))
 
     def set_x_y_data(self, X, Y):
+        '''
+        Replaces the vertices with X and Y, which may be longer or shorter.
+        They stay in the array they are kept in if they fit, so that a
+        series reloaded with fewer points to thin it, then appended to,
+        needs no new memory.  X and Y may be views of the vertices.
+        '''
         X = np.asarray(X, dtype=np.float64)
         Y = np.asarray(Y, dtype=np.float64)
-        self._set_vertices(np.column_stack((X, Y)))
+        if len(X) != len(Y):
+            raise ValueError('X and Y must have the same length')
+        if len(X) > len(self._vbuf):
+            self._vbuf = np.empty((len(X), 2))
+        self._vertices       = self._vbuf[:len(X)]
+        self._vertices[:, 0] = X
+        self._vertices[:, 1] = Y
         self._vertices_changed(0, len(self.vertices))
         self.vert_vbo.resize(len(self.vertices))
         self._vbo_changed(0, len(self.vertices))

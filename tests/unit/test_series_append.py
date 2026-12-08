@@ -159,7 +159,6 @@ class TestSortedXAppend(unittest.TestCase):
 
 
 class TestReload(unittest.TestCase):
-    @unittest.expectedFailure
     def test_thin_and_regrow(self):
         # Thinning a series by reloading half its points, from its own
         # vertices, and appending back up to the same length should reuse
