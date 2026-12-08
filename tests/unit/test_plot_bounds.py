@@ -72,3 +72,19 @@ class TestPlotBounds(unittest.TestCase):
         rec  = paint(plot)
         self.assertEqual([e[0] for e in rec.events], ['artist', 'border'])
         self.assertEqual(rec.events[1][1], (0, 0, win.fb_w, win.fb_h))
+
+    @unittest.expectedFailure
+    def test_resolution_from_framebuffer(self):
+        # Artists size lines from the resolution they are given, in points.
+        # It's the viewport's size in points, so that a line a point wide
+        # is r_w framebuffer pixels wide, even when the plot's rectangle
+        # isn't a whole number of pixels at a fractional ratio.
+        for ctx_w, r in ((800, 1), (800, 2), (801, 1.25), (807, 1.5)):
+            with self.subTest(ctx_w=ctx_w, r=r):
+                win  = FakeWindow(ctx_w, 600, r)
+                plot = win.add_plot(bounds=(0.1, 0.1, 0.9, 0.9))
+                rec  = paint(plot)
+                _, viewport, resolution = rec.events[0]
+                self.assertEqual(viewport[2:], (plot.fb_w, plot.fb_h))
+                self.assertAlmostEqual(resolution[0], plot.fb_w / win.r_w)
+                self.assertAlmostEqual(resolution[1], plot.fb_h / win.r_h)
