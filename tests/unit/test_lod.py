@@ -147,48 +147,59 @@ def view_x(s):
     return l, r
 
 
+def check_reduction(test, gl, s, keys, columns=None):
+    '''
+    Checks, for the unittest.TestCase test, that the series draws its
+    lines through the reduction, and that the vertices its line VBO holds
+    are those a brute-force reduction picks, column by column; keys is
+    from vbo_keys().  columns(s) returns (a, b, bounds) as view_columns()
+    does, for the view the series is drawn in.
+    '''
+    I, lod = drawn_indices(gl, s, keys)
+    test.assertTrue(lod)
+    N = len(s.vertices)
+    if columns is None:
+        a, b, bounds = view_columns(s, *view_x(s))
+    else:
+        a, b, bounds = columns(s)
+
+    # The vertices just outside, so that lines reach out of the view.
+    # Vertices that are the same in the VBO can't be told apart, and
+    # are drawn the same, so compare those.
+    test.assertTrue(np.all(np.diff(I) > 0))
+    if a > 0:
+        test.assertEqual(keys[I[0]], keys[a - 1])
+        I = I[1:]
+    if b < N:
+        test.assertEqual(keys[I[-1]], keys[b])
+        I = I[:-1]
+
+    # In each column, the first and last vertex, and vertices holding
+    # its smallest and largest Y, and nothing else.
+    col    = np.searchsorted(bounds, I, side='right') - 1
+    cols   = np.flatnonzero(bounds[1:] > bounds[:-1])
+    starts = np.flatnonzero(np.diff(col, prepend=-1))
+    ends   = np.append(starts[1:], len(I))
+    np.testing.assert_array_equal(col[starts], cols)
+    test.assertLessEqual((ends - starts).max(), 4)
+    np.testing.assert_array_equal(keys[I[starts]], keys[bounds[cols]])
+    np.testing.assert_array_equal(keys[I[ends - 1]],
+                                  keys[bounds[cols + 1] - 1])
+
+    Y  = s._normalize(s.vertices[:, 0],
+                      s.vertices[:, 1])[1].astype(np.float32)
+    YI = Y[I]
+    Yv = Y[a:b]
+    for reduce in (np.fmin.reduceat, np.fmax.reduceat):
+        np.testing.assert_array_equal(reduce(YI, starts),
+                                      reduce(Yv, bounds[cols] - a))
+
+
 class TestReduction(unittest.TestCase):
     '''
     Checks the reduction a sorted-X series draws against one computed by
     brute force, column by column.
     '''
-    def check_reduction(self, gl, s, keys):
-        I, lod = drawn_indices(gl, s, keys)
-        self.assertTrue(lod)
-        N = len(s.vertices)
-        a, b, bounds = view_columns(s, *view_x(s))
-
-        # The vertices just outside, so that lines reach out of the view.
-        # Vertices that are the same in the VBO can't be told apart, and
-        # are drawn the same, so compare those.
-        self.assertTrue(np.all(np.diff(I) > 0))
-        if a > 0:
-            self.assertEqual(keys[I[0]], keys[a - 1])
-            I = I[1:]
-        if b < N:
-            self.assertEqual(keys[I[-1]], keys[b])
-            I = I[:-1]
-
-        # In each column, the first and last vertex, and vertices holding
-        # its smallest and largest Y, and nothing else.
-        col    = np.searchsorted(bounds, I, side='right') - 1
-        cols   = np.flatnonzero(bounds[1:] > bounds[:-1])
-        starts = np.flatnonzero(np.diff(col, prepend=-1))
-        ends   = np.append(starts[1:], len(I))
-        np.testing.assert_array_equal(col[starts], cols)
-        self.assertLessEqual((ends - starts).max(), 4)
-        np.testing.assert_array_equal(keys[I[starts]], keys[bounds[cols]])
-        np.testing.assert_array_equal(keys[I[ends - 1]],
-                                      keys[bounds[cols + 1] - 1])
-
-        Y  = s._normalize(s.vertices[:, 0],
-                          s.vertices[:, 1])[1].astype(np.float32)
-        YI = Y[I]
-        Yv = Y[a:b]
-        for reduce in (np.fmin.reduceat, np.fmax.reduceat):
-            np.testing.assert_array_equal(reduce(YI, starts),
-                                          reduce(Yv, bounds[cols] - a))
-
     def make_series(self, gl, steps=False, gaps=False, width=1, r=2,
                     bounds=(0, 0, 1, 1), flip=False, seed=1):
         win  = FakeWindow(800, 600, r)
@@ -223,7 +234,7 @@ class TestReduction(unittest.TestCase):
             for view in self.views(s):
                 with self.subTest(view=view, **kwargs):
                     s._update_view()
-                    self.check_reduction(gl, s, keys)
+                    check_reduction(self, gl, s, keys)
 
     def test_lines(self):
         for r in (1, 2):
