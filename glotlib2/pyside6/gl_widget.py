@@ -4,7 +4,7 @@ import traceback
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtGui import QSurfaceFormat, QOpenGLContext, QCursor
 from PySide6.QtWidgets import QSizePolicy
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6 import QtWidgets
 
 from .. import constants
@@ -166,6 +166,10 @@ PYSIDE_KEYPAD_KEYS = {
 }
 
 
+# How long deferred work waits for a paint before it is done without one.
+DRAIN_DELAY_MS = 250
+
+
 class GLWidget(QOpenGLWidget):
     def __init__(self, msaa, parent=None, delegate=None,
                  focus_policy=Qt.FocusPolicy.StrongFocus):
@@ -179,6 +183,18 @@ class GLWidget(QOpenGLWidget):
         self.setFocusPolicy(focus_policy)
 
         self.ctx = GLContext(self, msaa=msaa, delegate=delegate)
+
+        # Qt doesn't paint a window that is minimized, covered or behind the
+        # lock screen, though it may still be visible to Qt, so this does
+        # the deferred work if no paint has done it soon after it is asked
+        # for.  Otherwise the work, which an app appending to its series
+        # keeps deferring, would pile up for as long as the window stays
+        # hidden.
+        self._drain_timer = QTimer(self)
+        self._drain_timer.setSingleShot(True)
+        self._drain_timer.setInterval(DRAIN_DELAY_MS)
+        self._drain_timer.timeout.connect(  # pylint: disable=no-member
+            self._drain)
 
     def _validate_gl_profile(self):
         if (self.context().format().profile() !=
@@ -240,6 +256,36 @@ class GLWidget(QOpenGLWidget):
             self.ctx._tree_paint_gl()
         except Exception as e:
             self._dump_and_exit(e, -4)
+        self._drain_timer.stop()
+
+    @Slot()
+    def request_paint(self):
+        '''
+        Asks for a paint, to draw changes and do the work deferred to it.
+        If none comes within DRAIN_DELAY_MS, the work is done without one.
+        Further requests don't put that off, so the work is done at least
+        that often while no paints come.
+        '''
+        self.update()
+        if not self._drain_timer.isActive():
+            self._drain_timer.start()
+
+    def _drain(self):
+        '''
+        Does the deferred work that no paint has done, with the GL context
+        current, unless the widget has no context yet.
+        '''
+        if self.ctx.opengl_context is None:
+            return
+
+        try:
+            self.makeCurrent()
+            try:
+                self.ctx._event_queue.process()
+            finally:
+                self.doneCurrent()
+        except Exception as e:
+            self._dump_and_exit(e, -6)
 
     @Slot()
     def tick(self):

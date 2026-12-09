@@ -72,7 +72,6 @@ class TestHiddenDrain(unittest.TestCase):
     def queued(self):
         return len(self.ctx._event_queue.queue)
 
-    @unittest.expectedFailure
     def test_drain_without_paint(self):
         # Work deferred while no paint comes is done within a quarter of a
         # second, with the context current.
@@ -82,7 +81,6 @@ class TestHiddenDrain(unittest.TestCase):
         self.assertEqual(self.calls, ['make', 'work', 'work', 'done'])
         self.assertEqual(self.queued(), 0)
 
-    @unittest.expectedFailure
     def test_steady_deferrals(self):
         # Work deferred every 5 ms, as by an app appending to its series and
         # following them, can't put the drain off: the queue never holds
