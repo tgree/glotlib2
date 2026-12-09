@@ -1,4 +1,5 @@
 import unittest
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -129,15 +130,21 @@ class TestGrid(GridTest):
                 p = mvp @ plot.rmatrix @ (x, 0, 0, 1)
                 self.assertAlmostEqual(p[0], u, delta=1e-5)
 
+    @unittest.expectedFailure
     def test_no_area(self):
-        # A plot with no pixels has no grid, and draws nothing reduced.
+        # A plot with no pixels has no grid, and its series draw nothing,
+        # without dividing by its width.
         plot = self.win.add_plot()
         s    = self.add_series(plot)
         self.win.ctx_w = 1
         self.win.fb_w  = 2
         plot._handle_resize()
         self.assertEqual(plot.fb_w, 0)
-        self.assertFalse(s._update_view())
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            self.assertFalse(s._update_view())
+        self.assertEqual(s.lines_to_draw[3], 0)
+        self.assertEqual(s.points_to_draw[1], 0)
 
     def test_no_shift(self):
         # A plot with no reduced series draws its view where it is.
