@@ -497,12 +497,28 @@ class SortedXMixin:
                                       (0, 0, 0, 0), (1, 1, 1, 1))
         return corners[0].min(), corners[0].max()
 
+    def _forget_reduction(self):
+        '''
+        Forgets the reduced data, for a series drawn without it, so that it
+        is worked out afresh if the series is reduced again.
+        '''
+        self.cells.clear()
+        self.cells_dirty = None
+        self.lod_layout.clear()
+
     def _update_view(self):
         '''
         Works out which vertices to draw for the plot's current view, and
         uploads the reduced data if lines are to be drawn through it.
         Returns True if they are.
         '''
+        if self.plot.fb_w <= 0 or self.plot.fb_h <= 0:
+            # A plot with no pixels shows nothing.
+            self.points_to_draw = (0, 0)
+            self.lines_to_draw  = (self.line_vao, self.vert_vbo, 0, 0)
+            self._forget_reduction()
+            return False
+
         # Lines and points just outside the view still cover pixels at its
         # edges, so take in the vertices up to a margin as wide as half the
         # line or point, and a pixel more.
@@ -527,9 +543,7 @@ class SortedXMixin:
         if (not self.width or not self._keeps_axes_apart() or
                 b - a <= self.lod_threshold * ncols or not g.dx > 0):
             self._normalize_vbo_range(first, first + n)
-            self.cells.clear()
-            self.cells_dirty = None
-            self.lod_layout.clear()
+            self._forget_reduction()
             return False
         if self.point_width:
             self._normalize_vbo_range(first, first + n)
