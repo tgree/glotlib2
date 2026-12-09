@@ -1,5 +1,5 @@
 MODULE := glotlib2
-MODULE_VERS := 0.9.6
+MODULE_VERS := 0.9.7
 MODULES := $(wildcard \
 	README.md \
 	LICENSE \
