@@ -92,7 +92,7 @@ class HLine:
         r = self.plot.mvpi[0][3] + self.plot.mvpi[0][0]
         self.vert_vbo.vertices[0][0] = l
         self.vert_vbo.vertices[1][0] = r
-        self.vert_vbo._sub_vbo_range(0, 2, self.vert_vbo.vertices)
+        self.vert_vbo._upload_now(0, 2)
 
         GL.glBindVertexArray(self.line_vao)
         self.plot.ctx.programs.square_line.use(self.width, z, mvp32,

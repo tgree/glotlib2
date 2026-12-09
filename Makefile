@@ -1,5 +1,5 @@
 MODULE := glotlib2
-MODULE_VERS := 0.9.4
+MODULE_VERS := 0.9.6
 MODULES := $(wildcard \
 	README.md \
 	LICENSE \
@@ -31,7 +31,11 @@ clean:
 	find . -name __pycache__ | xargs rm -r 2>/dev/null || true
 
 .PHONY: test
-test: flake8 lint
+test: flake8 lint unittest
+
+.PHONY: unittest
+unittest:
+	$(PYTHON) -m unittest discover -s tests/unit -t .
 
 .PHONY: flake8
 flake8:

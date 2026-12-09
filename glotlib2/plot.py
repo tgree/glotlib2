@@ -1,3 +1,4 @@
+import collections
 import math
 
 import numpy as np
@@ -16,12 +17,24 @@ from .vline import VLine
 from .vstrip import VStrip
 from .series import Series
 from .step_series import StepSeries
+from .sorted_x_series import SortedXMixin, SortedXSeries, SortedXStepSeries
 
 
 PAD_L       = 0.025
 PAD_B       = 0.025
 MAX_H_TICKS = 10
 MAX_V_TICKS = 7
+
+# An axis keeps its grid while its span stays within this fraction of the
+# span the grid was made for: a thousandth of a pixel across 10,000.
+GRID_TOL = 1e-7
+
+
+# The plot's pixel grid in plot X: pixel edges are at anchor plus whole
+# multiples of dx, the view's left edge is phi pixels right of edge k, and
+# the plot is ncols pixels wide.  |phi| <= 0.5.
+XGrid = collections.namedtuple('XGrid', ('anchor', 'dx', 'k', 'phi',
+                                         'ncols'))
 
 
 class DragState:
@@ -104,15 +117,42 @@ class SquareAspect:
 
 
 class Axis:
+    '''
+    The range shown along one axis, by one plot or several that share it.
+
+    It also keeps a grid fixed in data coordinates, that its plots split
+    reduced series into columns by: grid_anchor is a pixel edge, and the
+    plots' pixels are grid_span wide in all.  The grid stays while the
+    view slides at the same span, so that the columns stay the same, and
+    starts afresh at the view's left edge when the span changes or a plot
+    changes size.
+    '''
     def __init__(self):
-        self.min   = -1
-        self.max   = 1
-        self.plots = set()
+        self.min         = -1
+        self.max         = 1
+        self.plots       = set()
+        self.grid_anchor = None
+        self.grid_span   = None
 
     def add(self, plot, dim):
         self.plots.add(plot)
         if dim is not None:
             self.min, self.max = dim
+            self._new_grid()
+
+    def _new_grid(self):
+        self.grid_anchor = self.min
+        self.grid_span   = self.max - self.min
+
+    def _check_grid(self):
+        '''
+        Starts a new grid unless the span is the one the grid was made for,
+        give or take float rounding.
+        '''
+        span = self.max - self.min
+        if (self.grid_span is None or
+                not abs(span - self.grid_span) <= GRID_TOL * abs(span)):
+            self._new_grid()
 
 
 class Plot(GLObject):
@@ -182,11 +222,12 @@ class Plot(GLObject):
         self.w = None
         self.h = None
 
-        # The framebuffer coordinates of our plot.  These are inset by exactly
-        # one pixel compared to the screen coordinates and then scaled by the
-        # framebuffer-to-screen ratio.  These coordinates are used exclusively
-        # to set the GL viewport to the plot rectangle before drawing any data
-        # points.
+        # The framebuffer coordinates of our plot: the same rectangle, scaled
+        # by the framebuffer-to-screen ratio and rounded to whole pixels.
+        # The GL viewport is set to it to draw the data, which then lands
+        # where the conversions above put it.  The border is drawn over the
+        # data, along the left and bottom edges inside the rectangle and the
+        # right and top edges just outside it.
         self.fb_x = None
         self.fb_y = None
         self.fb_w = None
@@ -230,6 +271,10 @@ class Plot(GLObject):
         self.mvp   = None
         self.mvpi  = None
         self.mvp32 = None
+
+        # The MVP matrix that the graph artists are being drawn with: mvp,
+        # or mvp snapped to the x axis' grid; see _paint_gl().
+        self.draw_mvp = None
 
         self.mouse_state     = None
         self.series          = []
@@ -353,16 +398,23 @@ class Plot(GLObject):
         vs = miter_lines.vertices_from_poly_points(ps)
         self.border_lines._update(vs)
 
-        x += 0.5
-        y += 0.5
-        w -= 1
-        h -= 1
         r_w = self.ctx.fb_w / self.ctx.ctx_w if self.ctx.ctx_w else 0
         r_h = self.ctx.fb_h / self.ctx.ctx_h if self.ctx.ctx_h else 0
-        self.fb_x  = round(x * r_w)
-        self.fb_y  = round(y * r_h)
-        self.fb_w  = round(w * r_w)
-        self.fb_h  = round(h * r_h)
+        fb_w       = self.fb_w
+        self.fb_x  = round(self.x * r_w)
+        self.fb_y  = round(self.y * r_h)
+        self.fb_w  = round((self.x + self.w) * r_w) - self.fb_x
+        self.fb_h  = round((self.y + self.h) * r_h) - self.fb_y
+        if self.fb_w != fb_w:
+            self.x_axis._new_grid()
+
+    def _resolution(self):
+        '''
+        Returns the size of the data viewport in points, which artists size
+        their lines by: a line a point wide is then r_w framebuffer pixels
+        wide, even when the viewport isn't a whole number of points.
+        '''
+        return self.fb_w / self.ctx.r_w, self.fb_h / self.ctx.r_h
 
     def _renormalize(self, l, r, b, t):
         '''
@@ -507,6 +559,10 @@ class Plot(GLObject):
         '''
         self.x_axis.min, self.x_axis.max = l, r
         self.y_axis.min, self.y_axis.max = b, t
+
+        # Either axis may be another plot's x axis.
+        self.x_axis._check_grid()
+        self.y_axis._check_grid()
         plots = (self.x_axis.plots | self.y_axis.plots)
         for p in plots:
             p._gen_mvp_from_axes()
@@ -641,30 +697,38 @@ class Plot(GLObject):
         self.graph_artists.append(s)
         return s
 
-    def add_lines(self, points=None, **kwargs):
+    def add_lines(self, points=None, sorted_x=False, **kwargs):
         '''
         Adds a set of Lines joining all the specified points.  The points can
         be encoded in a list of (x, y) tuples using the points keyword argument,
         or they can be encoded as separate lists of X and Y coordinates using
         the X and Y keyword arguments.
-        '''
-        return self._add_series(Series, points=points, **kwargs)
 
-    def add_points(self, points=None, width=1, **kwargs):
+        Pass sorted_x=True if X never decreases and is never NaN, None or
+        infinite, as in a time series, to get a series that keeps it that way
+        and draws long data quickly; see SortedXMixin.
+        '''
+        cls = SortedXSeries if sorted_x else Series
+        return self._add_series(cls, points=points, **kwargs)
+
+    def add_points(self, points=None, width=1, sorted_x=False, **kwargs):
         '''
         Adds a set of Points at the specified points.  The points can be
         encoded in a list of (x, y) tuples using the points keyword argument,
         or they can be encoded as separate lists of X and Y coordinates using
-        the X and Y keyword arguments.
+        the X and Y keyword arguments.  See add_lines() for sorted_x.
         '''
-        return self._add_series(Series, points=points, width=None,
+        cls = SortedXSeries if sorted_x else Series
+        return self._add_series(cls, points=points, width=None,
                                 point_width=width, **kwargs)
 
-    def add_steps(self, points=None, **kwargs):
+    def add_steps(self, points=None, sorted_x=False, **kwargs):
         '''
-        Adds a set of steps between the specified points.
+        Adds a set of steps between the specified points.  See add_lines()
+        for sorted_x.
         '''
-        return self._add_series(StepSeries, points=points, **kwargs)
+        cls = SortedXStepSeries if sorted_x else StepSeries
+        return self._add_series(cls, points=points, **kwargs)
 
     def remove_series(self, s):
         '''
@@ -716,16 +780,11 @@ class Plot(GLObject):
             if not s.visible:
                 continue
 
-            # Skip series with no point to draw: empty, or every point has a
-            # NaN, None or infinite coordinate.
-            vertices = s.transformed_vertices()
-            finite   = np.isfinite(vertices)
-            if not finite.all(axis=1).any():
+            bounds = s._bounds()
+            if bounds is None:
                 continue
 
-            cleaned = np.where(finite, vertices, np.nan)
-            sl, sb = np.nanmin(cleaned, axis=0)
-            sr, st = np.nanmax(cleaned, axis=0)
+            sl, sr, sb, st = bounds
             l = min(l, sl)
             b = min(b, sb)
             r = max(r, sr)
@@ -814,17 +873,52 @@ class Plot(GLObject):
         else:
             self._tree_init_new_gl_children()
 
-    def _paint_gl(self):
-        GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)
+    def _x_grid(self):
+        '''
+        Returns the plot's pixel grid in plot X, an XGrid, from its x axis'
+        grid.
+        '''
+        ax = self.x_axis
+        ax._check_grid()
+        dx = ax.grid_span / self.fb_w if self.fb_w else 0
+        u  = (ax.min - ax.grid_anchor) / dx if dx else 0
+        k  = math.floor(u + 0.5)
+        return XGrid(ax.grid_anchor, dx, k, u - k, self.fb_w)
 
+    def _snapped_mvp(self):
+        '''
+        Returns mvp changed to show the view snapped to the plot's grid:
+        from its pixel edge nearest the view's left edge, for as many
+        pixels of the grid as the plot is wide.
+        '''
+        g     = self._x_grid()
+        sx    = (self.x_axis.max - self.x_axis.min) / (g.dx * g.ncols)
+        C     = np.identity(4)
+        C[0, 0] = sx
+        C[0, 3] = sx - 1 + 2 * g.phi / g.ncols
+        return C @ self.mvp
+
+    def _paint_gl(self):
+        # Sorted-X series work out what to draw first.  If any of them draws
+        # through the reduction, which is laid out on the x axis' grid, the
+        # whole plot is drawn snapped to the grid, which moves it by less
+        # than half a pixel, so that it stays together.
+        reduced = False
+        for s in self.series:
+            if s.visible and isinstance(s, SortedXMixin):
+                reduced |= s._update_view()
+        self.draw_mvp = self._snapped_mvp() if reduced else self.mvp
+        mvp32 = np.array(self.draw_mvp, dtype=np.float32)
+
+        GL.glViewport(self.fb_x, self.fb_y, self.fb_w, self.fb_h)
+        resolution = self._resolution()
+        for ga in self.graph_artists:
+            ga.draw(0, mvp32, resolution)
+
+        # The border goes over the data, which reaches under it.
+        GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)
         self.border_lines.bind(0)
         self.border_lines.use_program(self.ctx, self.border_width, 0,
                                       self.ctx.mvp, (0, 0, 0, 1),
                                       (self.ctx.ctx_w, self.ctx.ctx_h))
         self.border_lines.draw()
-
-        GL.glViewport(self.fb_x, self.fb_y, self.fb_w, self.fb_h)
-        for ga in self.graph_artists:
-            ga.draw(0, self.mvp32, (self.w, self.h))
-
-        GL.glViewport(0, 0, self.ctx.fb_w, self.ctx.fb_h)

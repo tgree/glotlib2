@@ -122,11 +122,14 @@ class Label(GLObject):
         return True
 
     def set_text(self, text):
-        self._gen_vertices(text)
+        if text != self.text:
+            self._gen_vertices(text)
 
     def _set_pos(self, pos):
-        self.pos = (int(pos[0]), int(pos[1]))
-        self._update_mvp()
+        pos = (int(pos[0]), int(pos[1]))
+        if pos != self.pos:
+            self.pos = pos
+            self._update_mvp()
 
     def set_pos(self, pos):
         self.ctx._defer(self._set_pos, pos)
