@@ -1,5 +1,6 @@
 import numpy as np
 from OpenGL import GL
+from compact_interval_set import Set
 
 from . import vbo
 
@@ -248,10 +249,10 @@ class Series:
 
     def _vbo_keep_range(self):
         '''
-        Returns the range of vertices the VBO should upload again when its
+        Returns a Set of the vertices the VBO should upload again when its
         GL buffer grows: all of them.
         '''
-        return 0, len(self.vertices)
+        return Set.from_interval(0, len(self.vertices))
 
     def _vbo_changed(self, lo, hi):
         '''

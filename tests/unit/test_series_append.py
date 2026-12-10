@@ -159,7 +159,6 @@ class TestSortedXAppend(unittest.TestCase):
 
 
 class TestDisjointChanges(unittest.TestCase):
-    @unittest.expectedFailure
     def test_upload_only_changes(self):
         # Changes at two places between paints should be uploaded on their
         # own, not with the vertices between them.

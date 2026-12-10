@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 from OpenGL import GL
+from compact_interval_set import Set
 
 from . import vbo
 from .m4_cells import CellGrid, Layout, M4Cells
@@ -371,7 +372,7 @@ class SortedXMixin:
         self.pyramid.reserve(self._nvertices(npoints))
 
     def _vbo_keep_range(self):
-        return self.vbo_valid
+        return Set.from_interval(*self.vbo_valid)
 
     def _vbo_changed(self, lo, hi):
         # The VBO holds one range of vertices normalized.  Changes that
