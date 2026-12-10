@@ -158,6 +158,32 @@ class TestSortedXAppend(unittest.TestCase):
                 self.assertEqual(gl.uploaded(), before)
 
 
+class TestDisjointChanges(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_upload_only_changes(self):
+        # Changes at two places between paints should be uploaded on their
+        # own, not with the vertices between them.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1000)
+                s.plot.ctx.drain()
+                if isinstance(s, SortedXMixin):
+                    s._normalize_vbo_range(0, len(s.vertices))
+
+                del gl.uploads[:]
+                for i in (10, 900):
+                    s.sub_x_y_data(i, [float(i)], [0.25])
+                s.plot.ctx.drain()
+
+                buf    = s.vert_vbo.vbo
+                middle = 8 * (len(s.vertices) // 2)
+                spans  = [(offset, offset + size)
+                          for name, offset, size in gl.uploads if name == buf]
+                self.assertEqual(len(spans), 2)
+                for lo, hi in spans:
+                    self.assertFalse(lo <= middle < hi, msg=(lo, hi))
+
+
 class TestReload(unittest.TestCase):
     def test_thin_and_regrow(self):
         # Thinning a series by reloading half its points, from its own
