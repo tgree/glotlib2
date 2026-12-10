@@ -157,6 +157,52 @@ class TestSortedXAppend(unittest.TestCase):
                     s._normalize_vbo_range(0, 100)
                 self.assertEqual(gl.uploaded(), before)
 
+    def test_pan_back_keeps_both(self):
+        # Panning back and forth between the start and the end, as points
+        # are appended, should keep both normalized: once the appended
+        # vertices have been uploaded, drawing either uploads nothing.
+        for cls in self.CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1000)
+                s.plot.ctx.drain()
+                nv = len(s.vertices)
+                s._normalize_vbo_range(nv - 100, nv)
+                s._normalize_vbo_range(0, 100)
+                for x in range(1000, 1010):
+                    s.append_x_y_data([float(x)], [0.5])
+                    s.plot.ctx.drain()
+                    nv = len(s.vertices)
+
+                    before = gl.uploaded()
+                    s._normalize_vbo_range(nv - 100, nv)
+                    s._normalize_vbo_range(0, 100)
+                    self.assertEqual(gl.uploaded(), before)
+
+
+class TestDisjointChanges(unittest.TestCase):
+    def test_upload_only_changes(self):
+        # Changes at two places between paints should be uploaded on their
+        # own, not with the vertices between them.
+        for cls in CLASSES:
+            with self.subTest(cls=cls.__name__), fake_gl() as gl:
+                s = make_series(cls, 1000)
+                s.plot.ctx.drain()
+                if isinstance(s, SortedXMixin):
+                    s._normalize_vbo_range(0, len(s.vertices))
+
+                del gl.uploads[:]
+                for i in (10, 900):
+                    s.sub_x_y_data(i, [float(i)], [0.25])
+                s.plot.ctx.drain()
+
+                buf    = s.vert_vbo.vbo
+                middle = 8 * (len(s.vertices) // 2)
+                spans  = [(offset, offset + size)
+                          for name, offset, size in gl.uploads if name == buf]
+                self.assertEqual(len(spans), 2)
+                for lo, hi in spans:
+                    self.assertFalse(lo <= middle < hi, msg=(lo, hi))
+
 
 class TestReload(unittest.TestCase):
     def test_thin_and_regrow(self):

@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 from OpenGL import GL
+from compact_interval_set import Set
 
 from . import vbo
 from .m4_cells import CellGrid, Layout, M4Cells
@@ -298,7 +299,7 @@ class SortedXMixin:
         self.cells_dirty    = None
         self.data_version   = 0
         self.norm_version   = 0
-        self.vbo_valid      = (0, 0)
+        self.vbo_valid      = Set()
         self.lines_to_draw  = None
         self.points_to_draw = None
         super().__init__(plot, vertices, **kwargs)
@@ -354,7 +355,7 @@ class SortedXMixin:
     def set_x_y_data(self, X, Y):
         X = np.asarray(X, dtype=np.float64)
         _check_x(X)
-        self.vbo_valid = (0, 0)
+        self.vbo_valid = Set()
         self.cells.clear()
         self.lod_layout.clear()
         super().set_x_y_data(X, Y)
@@ -364,7 +365,7 @@ class SortedXMixin:
         # so only the vertices drawn from the VBO are normalized again, as
         # they are drawn.
         self.norm_version += 1
-        self.vbo_valid      = (0, 0)
+        self.vbo_valid      = Set()
 
     def reserve(self, npoints):
         super().reserve(npoints)
@@ -374,34 +375,28 @@ class SortedXMixin:
         return self.vbo_valid
 
     def _vbo_changed(self, lo, hi):
-        # The VBO holds one range of vertices normalized.  Changes that
-        # touch it are uploaded at the next paint and join it, so that
-        # vertices appended in view are uploaded once, before drawing.  The
-        # rest are normalized when they are drawn, if ever.
-        vlo, vhi = self.vbo_valid
-        if vlo < vhi and lo <= vhi and vlo <= hi:
-            self.vbo_valid = (min(lo, vlo), max(hi, vhi))
+        # The VBO holds the vertices in vbo_valid normalized.  Changes that
+        # overlap or touch a range of them are uploaded at the next paint
+        # and join it, so that vertices appended in view are uploaded once,
+        # before drawing.  The rest are normalized when they are drawn, if
+        # ever.
+        lo, hi = int(lo), int(hi)
+        if lo < hi and self.vbo_valid & Set.from_interval(lo - 1, hi + 1):
+            self.vbo_valid.insert(lo, hi)
             super()._vbo_changed(lo, hi)
 
     def _normalize_vbo_range(self, start, stop):
         '''
         Makes sure that the VBO holds the vertices from start to stop
         (exclusive) normalized for the current base, uploading those that
-        aren't.  The vertices it holds normalized are always one range, so
-        this may forget others.  The context must be active.
+        aren't, and adds them to vbo_valid.  The context must be active.
         '''
-        lo, hi = self.vbo_valid
-        if lo <= start and stop <= hi:
+        start, stop = int(start), int(stop)
+        if start >= stop or self.vbo_valid.covers(start, stop):
             return
-        if stop < lo or start > hi:
-            pieces = [(start, stop)]
-            self.vbo_valid = (start, stop)
-        else:
-            pieces = [p for p in ((start, lo), (hi, stop)) if p[0] < p[1]]
-            self.vbo_valid = (min(start, lo), max(stop, hi))
-
-        for p0, p1 in pieces:
-            self.vert_vbo._upload_now(p0, p1)
+        pieces = Set.from_interval(start, stop) - self.vbo_valid
+        self.vbo_valid.insert(start, stop)
+        self.vert_vbo._upload_ranges(pieces)
 
     def index_range(self, x0, x1):
         '''

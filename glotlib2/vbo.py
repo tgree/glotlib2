@@ -4,24 +4,11 @@ from ctypes import c_void_p
 
 import numpy as np
 from OpenGL import GL
+from compact_interval_set import Set
 
 
 def ceil_pow2(v):
     return (1 << math.ceil(math.log2(v)))
-
-
-def _merge_ranges(ranges):
-    '''
-    Returns the non-empty (lo, hi) ranges in ranges, sorted, with those that
-    overlap or touch merged.
-    '''
-    merged = []
-    for lo, hi in sorted(r for r in ranges if r[0] < r[1]):
-        if merged and lo <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
-        else:
-            merged.append((lo, hi))
-    return merged
 
 
 class BaseVBO:
@@ -31,8 +18,9 @@ class BaseVBO:
     they are uploaded.
 
     Changes are uploaded at the next paint, which reads the vertices as
-    they are then: the VBO remembers one range of vertices to upload and
-    defers a single upload for it, however many changes are made first.
+    they are then: the VBO remembers the vertices to upload, as a Set of
+    ranges, and defers a single flush that uploads each range, however many
+    changes are made first.
     '''
     def __init__(self, ctx, gl_type):
         # Model fields.
@@ -42,10 +30,9 @@ class BaseVBO:
         self.capacity    = 0
         self.reserved    = 0
 
-        # The range of vertices to upload, or None, and whether an upload is
-        # deferred.
+        # The vertices to upload, and whether an upload is deferred.
         self._lock         = threading.Lock()
-        self._dirty        = None
+        self._dirty        = Set()
         self._flush_queued = False
 
         # Data fields.
@@ -63,10 +50,10 @@ class BaseVBO:
 
     def _keep_range(self):
         '''
-        Returns the (lo, hi) range of vertices worth keeping when the GL
-        buffer grows; the rest are left unset.
+        Returns a Set of the vertices worth keeping when the GL buffer grows;
+        the rest are left unset.
         '''
-        return 0, len(self)
+        return Set.from_interval(0, len(self))
 
     def _init_gl(self):
         '''
@@ -74,7 +61,7 @@ class BaseVBO:
         bound to GL_ARRAY_BUFFER.
         '''
         self.vbo = GL.glGenBuffers(1)
-        self._upload_now(*self._keep_range())
+        self._upload_ranges(self._keep_range())
 
     def _free_gl(self):
         '''
@@ -98,13 +85,12 @@ class BaseVBO:
         Arranges for the vertices from lo to hi (exclusive) to be uploaded at
         the next paint, along with any others not yet uploaded.
         '''
+        # Plain ints: a numpy integer makes every comparison in the Set slow.
+        lo, hi = int(lo), int(hi)
         if lo >= hi:
             return
         with self._lock:
-            if self._dirty is not None:
-                lo = min(lo, self._dirty[0])
-                hi = max(hi, self._dirty[1])
-            self._dirty = (lo, hi)
+            self._dirty.insert(lo, hi)
         self._queue_flush()
 
     def _queue_flush(self):
@@ -124,26 +110,35 @@ class BaseVBO:
         '''
         with self._lock:
             self._flush_queued = False
-            dirty, self._dirty = self._dirty, None
-        lo, hi = dirty or (0, 0)
-        self._upload_now(lo, min(hi, len(self)))
+            dirty, self._dirty = self._dirty, Set()
+        n = len(self)
+        if dirty and dirty[-1][1] > n:
+            dirty = dirty & Set.from_interval(0, n)
+        self._upload_ranges(dirty)
 
     def _upload_now(self, lo, hi):
         '''
-        Writes the vertices from lo to hi (exclusive) to the GL buffer.  If
-        the buffer can't hold all the vertices, or the number reserved, it
-        is enlarged first, to the number reserved or else twice what is
-        needed, and the vertices in _keep_range() are written to it again.
-        Does nothing once the buffer has been freed.  The context must be
-        active.
+        Writes the vertices from lo to hi (exclusive) to the GL buffer, as
+        _upload_ranges() does.  The context must be active.
+        '''
+        lo, hi = int(lo), int(hi)
+        self._upload_ranges(Set.from_interval(lo, hi) if lo < hi else Set())
+
+    def _upload_ranges(self, ranges):
+        '''
+        Writes the vertices in ranges, a Set, to the GL buffer, one range at
+        a time.  If the buffer can't hold all the vertices, or the number
+        reserved, it is enlarged first, to the number reserved or else twice
+        what is needed, and the vertices in _keep_range() are written to it
+        again.  Does nothing once the buffer has been freed.  The context
+        must be active.
         '''
         if self.vbo is None:
             return
 
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
 
-        ranges = [(lo, hi)]
-        n      = len(self)
+        n = len(self)
         if self.capacity < max(n, self.reserved):
             if self.reserved >= n:
                 self.capacity = self.reserved
@@ -152,10 +147,9 @@ class BaseVBO:
             GL.glBufferData(GL.GL_ARRAY_BUFFER,
                             4 * self.ncomponents * self.capacity,
                             None, self.gl_type)
-            klo, khi = self._keep_range()
-            ranges.append((klo, min(khi, n)))
+            ranges = ranges | (self._keep_range() & Set.from_interval(0, n))
 
-        for r0, r1 in _merge_ranges(ranges):
+        for r0, r1 in ranges:
             offset = 4 * self.ncomponents * r0
             size   = 4 * self.ncomponents * (r1 - r0)
             GL.glBufferSubData(GL.GL_ARRAY_BUFFER, offset, size,
@@ -259,7 +253,7 @@ class SeriesVBO(BaseVBO):
     The VBO of a series' vertices.  It keeps no copy of them: it holds only
     their number, and gets them from the series as they are uploaded, from
     data(lo, hi), which returns the vertices from lo to hi normalized as
-    float32.  keep_range() returns the range of vertices worth uploading
+    float32.  keep_range() returns a Set of the vertices worth uploading
     again when the GL buffer grows.
     '''
     def __init__(self, ctx, n, data, keep_range,
