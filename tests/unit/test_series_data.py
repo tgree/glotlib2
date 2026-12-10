@@ -88,17 +88,19 @@ def check_vertices(tc, s, model):
 def check_gpu(tc, s, gl):
     '''
     Checks that the series' GL buffer holds its vertices normalized for its
-    base: all of them, or for a sorted-X series those it says are.
+    base: all of them, or for a sorted-X series those it says are, in each
+    range of its vbo_valid.
     '''
     V = s.vertices
-    lo, hi = (0, len(V))
+    ranges = [(0, len(V))]
     if isinstance(s, SortedXMixin):
-        lo, hi = s.vbo_valid
-    tc.assertLessEqual(hi, len(V))
-    X, Y = s._normalize(V[lo:hi, 0], V[lo:hi, 1])
-    expected = np.column_stack((X, Y)).astype(np.float32)
-    np.testing.assert_array_equal(gl.contents(s.vert_vbo.vbo)[lo:hi],
-                                  expected)
+        ranges = list(s.vbo_valid)
+    for lo, hi in ranges:
+        tc.assertLessEqual(hi, len(V))
+        X, Y = s._normalize(V[lo:hi, 0], V[lo:hi, 1])
+        expected = np.column_stack((X, Y)).astype(np.float32)
+        np.testing.assert_array_equal(gl.contents(s.vert_vbo.vbo)[lo:hi],
+                                      expected)
 
 
 def random_transform(rng, mixes):

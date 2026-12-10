@@ -157,7 +157,6 @@ class TestSortedXAppend(unittest.TestCase):
                     s._normalize_vbo_range(0, 100)
                 self.assertEqual(gl.uploaded(), before)
 
-    @unittest.expectedFailure
     def test_pan_back_keeps_both(self):
         # Panning back and forth between the start and the end, as points
         # are appended, should keep both normalized: once the appended
