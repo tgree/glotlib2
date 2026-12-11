@@ -41,6 +41,7 @@ class Label(GLObject):
 
         self.font            = font
         self.pos             = (int(pos[0]), int(pos[1]))
+        self._pending_pos    = None
         self.theta           = theta
         self.color           = color
         self.text            = text
@@ -126,13 +127,22 @@ class Label(GLObject):
             self._gen_vertices(text)
 
     def _set_pos(self, pos):
-        pos = (int(pos[0]), int(pos[1]))
+        if pos == self._pending_pos:
+            self._pending_pos = None
         if pos != self.pos:
             self.pos = pos
             self._update_mvp()
 
     def set_pos(self, pos):
-        self.ctx._defer(self._set_pos, pos)
+        '''
+        Moves the label at the next paint.  Tick labels are moved on every
+        view change, mostly to where they are already, or already going:
+        that defers nothing.
+        '''
+        pos = (int(pos[0]), int(pos[1]))
+        if pos != (self._pending_pos or self.pos):
+            self._pending_pos = pos
+            self.ctx._defer(self._set_pos, pos)
 
     def _set_theta(self, theta):
         self.theta = theta
