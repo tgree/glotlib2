@@ -211,6 +211,7 @@ class GLContext(GLObject):
         self.frame_time = 0
         self.fps_ticker = None
         self._tick_pending = False
+        self._paint_pending = False
 
         self.delegate = delegate or GLContextDelegate()
 
@@ -254,6 +255,38 @@ class GLContext(GLObject):
         another thread.
         '''
         raise NotImplementedError
+
+    def mark_dirty(self):
+        '''
+        Asks for a paint, unless one is pending already.  A pending paint
+        draws every change made before it has done the deferred work, so
+        only changes made after that ask for another.  May be called from
+        any thread.
+        '''
+        if not self._paint_pending:
+            self._paint_pending = True
+            self._post_paint()
+
+    def _post_paint(self):
+        '''
+        Arranges for the context to be painted on the GUI thread.  Called
+        from any thread.
+        '''
+        raise NotImplementedError
+
+    def _clear_paint_pending(self):
+        self._paint_pending = False
+
+    def _process_deferred(self):
+        '''
+        Does the deferred work, as a paint does before it draws.  Once none
+        is left, changes ask for a paint again.  Work left for later, by a
+        call that kept deferring more, gets a paint of its own.
+        '''
+        if not self._event_queue.process(
+                on_empty=self._clear_paint_pending):
+            self._paint_pending = False
+            self.mark_dirty()
 
     def _tick(self):
         self._tick_pending = False
@@ -311,7 +344,7 @@ class GLContext(GLObject):
         '''
         assert self.is_active()
 
-        self._event_queue.process()
+        self._process_deferred()
 
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_STENCIL_BUFFER_BIT)
         self._stencil_id = 0

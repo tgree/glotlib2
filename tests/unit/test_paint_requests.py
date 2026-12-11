@@ -79,7 +79,6 @@ class TestPySide6PaintRequests(unittest.TestCase):
     def nop(self):
         pass
 
-    @unittest.expectedFailure
     def test_one_post_per_paint(self):
         # An app following its data moves every tick label on each tick,
         # deferring hundreds of calls: they need only one paint.
@@ -87,7 +86,6 @@ class TestPySide6PaintRequests(unittest.TestCase):
             self.ctx._defer(self.nop)
         self.assertEqual(self.posts(), 1)
 
-    @unittest.expectedFailure
     def test_no_post_while_painting(self):
         # Work deferred while a paint does the deferred work, as when a
         # view change moves the tick labels, is done by that paint and
@@ -103,6 +101,16 @@ class TestPySide6PaintRequests(unittest.TestCase):
         self.paint()
         self.ctx.mark_dirty()
         self.assertEqual(self.posts(), 3)
+
+    def test_post_for_work_left(self):
+        # A call that keeps deferring another is cut off after some rounds,
+        # and the work left gets a paint of its own.
+        def again():
+            self.ctx._defer(again)
+        self.ctx._defer(again)
+        self.paint()
+        self.assertEqual(len(self.ctx._event_queue.queue), 1)
+        self.assertEqual(self.posts(), 2)
 
     def test_post_while_drawing(self):
         # A change made while the context is drawn, after the deferred work
@@ -147,14 +155,12 @@ class TestGLFWPaintRequests(unittest.TestCase):
     def nop(self):
         pass
 
-    @unittest.expectedFailure
     def test_one_wake_per_paint(self):
         # Hundreds of calls deferred in a frame need only one paint.
         for _ in range(100):
             self.ctx._defer(self.nop)
         self.assertEqual(self.wakes(), 1)
 
-    @unittest.expectedFailure
     def test_no_paint_after_painting(self):
         # Work deferred while a paint does the deferred work is done by that
         # paint and needs no other.  Changes made after the paint need one.

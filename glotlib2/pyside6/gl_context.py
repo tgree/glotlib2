@@ -15,7 +15,7 @@ class GLContext(gl_context.GLContext):
             return False
         return self.opengl_context == QOpenGLContext.currentContext()
 
-    def mark_dirty(self):
+    def _post_paint(self):
         QMetaObject.invokeMethod(self._gl_widget, 'request_paint',
                                  Qt.ConnectionType.QueuedConnection)
 

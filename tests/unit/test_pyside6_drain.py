@@ -104,7 +104,7 @@ class TestHiddenDrain(unittest.TestCase):
         # A window that paints does the deferred work as it paints, and is
         # never made current outside a paint.
         def paint():
-            self.ctx._event_queue.process()
+            self.ctx._process_deferred()
         self.ctx._tree_paint_gl = paint
 
         t = every(50, self.w.paintGL)

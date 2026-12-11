@@ -281,7 +281,7 @@ class GLWidget(QOpenGLWidget):
         try:
             self.makeCurrent()
             try:
-                self.ctx._event_queue.process()
+                self.ctx._process_deferred()
             finally:
                 self.doneCurrent()
         except Exception as e:
