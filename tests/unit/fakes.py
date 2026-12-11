@@ -3,6 +3,7 @@ from unittest import mock
 
 import numpy as np
 
+import glotlib2.gl_context
 import glotlib2.series
 import glotlib2.sorted_x_series
 import glotlib2.vbo
@@ -218,3 +219,17 @@ def fake_gl():
                        glotlib2.sorted_x_series):
             stack.enter_context(mock.patch.object(module, 'GL', gl))
         yield gl
+
+
+@contextlib.contextmanager
+def gl_free_paints(ctx):
+    '''
+    Lets a real GLContext ctx paint without OpenGL, as its window would:
+    the context counts as current and its own GL calls do nothing.  It
+    must have no plots or other GL children that draw.
+    '''
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(glotlib2.gl_context, 'GL'))
+        stack.enter_context(mock.patch.object(ctx, 'is_active',
+                                              return_value=True))
+        yield

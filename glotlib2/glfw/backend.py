@@ -26,8 +26,7 @@ def _draw_windows():
     for w in WINDOWS:
         if w.ctx._tick_pending:
             w.ctx._tick()
-        if w.ctx._dirty:
-            w.ctx._dirty = False
+        if w.ctx._paint_pending:
             w.ctx._tree_paint_gl()
             w._swap_buffers()
 
